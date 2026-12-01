@@ -1,0 +1,18 @@
+version: 2
+updates:
+  # Keeps action versions in .github/workflows up to date.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: ci
+
+  # Add your app's ecosystem once the stack is chosen, e.g.:
+  # - package-ecosystem: npm
+  #   directory: /
+  #   schedule:
+  #     interval: weekly
+  #   commit-message:
+  #     prefix: chore
+  #     include: scope

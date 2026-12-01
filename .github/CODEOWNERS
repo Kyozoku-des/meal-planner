@@ -1,0 +1,5 @@
+# Reviewers requested automatically on PRs. Later matching lines take precedence.
+# Replace the placeholder with real GitHub usernames or a team, then uncomment.
+# Docs: https://docs.github.com/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners
+
+# * @your-github-username
