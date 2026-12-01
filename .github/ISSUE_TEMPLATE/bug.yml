@@ -1,0 +1,32 @@
+name: Bug report
+description: Something is broken or behaves unexpectedly.
+title: "Bug: "
+labels: ["bug", "needs triage"]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What went wrong, and what did you expect instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Go to …
+        2. Click …
+        3. See …
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Browser, OS, device, or app version, if relevant.
+  - type: textarea
+    id: extra
+    attributes:
+      label: Screenshots or logs
+      description: Paste or drag in anything that helps. Remove secrets and personal data first.
