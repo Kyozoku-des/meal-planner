@@ -1,5 +1,5 @@
-# Reviewers requested automatically on PRs. Later matching lines take precedence.
-# Replace the placeholder with real GitHub usernames or a team, then uncomment.
+# Everyone owns everything: each PR requests a review from all of us,
+# and an approval from any one owner (other than the author) is enough.
 # Docs: https://docs.github.com/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners
 
-# * @your-github-username
+* @Kyozoku-des @robinbackstrom @Hethurin @kasper-linden
