@@ -92,7 +92,7 @@ flowchart TB
   llm --> provider
 ```
 
-- **UI**: forms and views only. Talks to Rust through typed Tauri commands; receives run progress as Tauri events.
+- **UI**: forms and views only. Talks to Rust through typed Tauri commands; receives run progress as Tauri events. A run details view shows each run's steps (plan, reasoning, tool calls and results) from `RUN_STEP`.
 - **Tauri commands** (`apps/desktop`): a thin layer that maps commands to `core`. No business logic.
 - **core**: use cases and domain rules: settings, inventory, recipe bank, starting and resuming runs, approving, marking orders and meals.
 - **agent**: the planning loop from [AGENT_ARCHITECTURE.md](AGENT_ARCHITECTURE.md) and the tools it may call.
@@ -117,18 +117,7 @@ docs/              VISION, MVP, ARCHITECTURE, AGENT_ARCHITECTURE
 
 The assistant follows the plan-and-execute loop in [AGENT_ARCHITECTURE.md](AGENT_ARCHITECTURE.md): a planner splits "plan my week" into steps, each step runs as a ReAct loop (thought → tool call → observation), sensitive actions pass a human-in-the-loop (HITL) gate, and a reflection step checks the result before the cart is shown.
 
-**Tools available to the agent:**
-
-| Tool | Effect | HITL |
-|---|---|---|
-| `get_settings`, `get_restrictions` | Read portions, preferences, allergies | No |
-| `get_inventory` | Read what is at home | No |
-| `search_recipe_bank`, `get_favorites` | Read the user's recipes | No |
-| `save_generated_recipe` | Store a recipe the assistant created | No |
-| `search_products` | Search ICA for an ingredient | No |
-| `get_alternatives` | ICA's alternatives for an unavailable product | No |
-| `add_to_cart`, `remove_from_cart`, `get_cart` | Change or read the ICA cart | No |
-| `ask_user` | Ask the user a question, e.g. an ingredient is out of stock | **Yes**: the run pauses |
+**Tools:** the agent can read settings, allergies, inventory and the recipe bank, save recipes it generates, search ICA for products and alternatives, read and change the ICA cart, and ask the user a question. Only asking the user pauses the run for human input.
 
 **Guardrails, enforced in code rather than in the prompt:**
 
@@ -163,6 +152,8 @@ Found by inspecting ICA's web shop in December 2026. These are undocumented endp
 
 ## Data model
 
+The model below is guidance, not a contract: change it as needed during development.
+
 ```mermaid
 erDiagram
   PROFILE ||--|| SETTINGS : has
@@ -171,6 +162,7 @@ erDiagram
   PROFILE ||--o{ RECIPE : owns
   PROFILE ||--o{ FAVORITE : marks
   PROFILE ||--o{ PLANNING_RUN : starts
+  PROFILE ||--o{ COOKED_MEAL : cooks
   INGREDIENT ||--o{ INVENTORY_ITEM : "is stocked as"
   INGREDIENT ||--o{ RECIPE_INGREDIENT : "is used in"
   INGREDIENT ||--o{ INGREDIENT_PRODUCT : "maps to"
@@ -178,6 +170,8 @@ erDiagram
   RECIPE ||--o{ RECIPE_INGREDIENT : contains
   RECIPE ||--o{ FAVORITE : "is marked by"
   RECIPE ||--o{ PLANNED_MEAL : "is planned as"
+  RECIPE ||--o{ COOKED_MEAL : "is cooked as"
+  PLANNED_MEAL ||--o| COOKED_MEAL : "is cooked as"
   PLANNING_RUN ||--o{ PLANNED_MEAL : includes
   PLANNING_RUN ||--o{ CART_LINE : produces
   PLANNING_RUN ||--o{ RUN_STEP : records
@@ -243,6 +237,12 @@ erDiagram
   PLANNED_MEAL {
     uuid id PK
     int portions
+  }
+  COOKED_MEAL {
+    uuid id PK
+    uuid recipe_id FK
+    uuid planned_meal_id FK "optional"
+    int portions
     timestamp cooked_at
   }
   CART_LINE {
@@ -266,6 +266,12 @@ erDiagram
 - **INGREDIENT_PRODUCT** remembers which ICA product was chosen for an ingredient, so later runs match faster and more consistently.
 - **IDs and time.** IDs are UUIDs and timestamps are UTC, so the data can move to Postgres later.
 - **Secrets are not in the database.** ICA session cookies and LLM API keys live in the OS keychain.
+
+### Inventory updates
+
+- **Order confirmed:** when the user confirms the ICA order, each `CART_LINE` is added to the inventory, converted to base units with the product's pack size.
+- **Meal cooked:** the user marks any recipe as cooked with a number of portions, for example "2 portions of recipe X", whether or not it came from a plan. This creates a `COOKED_MEAL`, and each ingredient is deducted by recipe quantity × portions ÷ servings. Quantities never go below zero.
+- **Manual edits:** the user can edit the inventory directly at any time.
 
 ### Planning run status
 
@@ -300,3 +306,4 @@ stateDiagram-v2
 | 2 | How long does an ICA session last, and can it be refreshed without the user? | How often users must sign in |
 | 3 | How is the CSRF token for cart writes obtained? | Adding to the cart |
 | 4 | How are recipe ingredients mapped to ICA products reliably (LLM choice plus `INGREDIENT_PRODUCT` memory)? | Cart quality |
+| 5 | How do we keep the agent from doing what it should not, even if exploited, for example by sandboxing its runtime away from the host? | Agent hardening (research topic) |
