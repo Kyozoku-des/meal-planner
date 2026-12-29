@@ -1,0 +1,1061 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Meal Planner — Window Draft</title>
+<style>
+  /* ============ Design tokens ============ */
+  :root {
+    --primary:        #00E5FF;
+    --primary-dim:    #00B4CC;
+    --primary-glow:   rgba(0, 229, 255, .12);
+    --secondary:      #FF2D95;
+    --secondary-glow: rgba(255, 45, 149, .12);
+    --accent:         #A78BFA;
+    --accent-glow:    rgba(167, 139, 250, .12);
+
+    --bg-app:         #07090E;
+    --bg-window:      #0B0E16;
+    --surface:        #10141F;
+    --surface-high:   #151A28;
+    --border:         #1E263A;
+    --border-strong:  #2D3854;
+
+    --text-strong:    #E6F0FA;
+    --text:           #B0BCD2;
+    --text-muted:     #748099;
+    --text-faint:     #4A546C;
+
+    --success:        #34F0A4;
+    --warning:        #FACC15;
+    --danger:         #FF4757;
+    --info:           #60A5FA;
+
+    --radius-s: 6px;
+    --radius-m: 10px;
+    --radius-l: 14px;
+    --font: "Inter", "Segoe UI", system-ui, sans-serif;
+    --mono: "JetBrains Mono", "Cascadia Code", ui-monospace, monospace;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  html, body { height: 100%; }
+
+  body {
+    font-family: var(--font);
+    font-size: 14px;
+    color: var(--text);
+    background: var(--bg-app);
+    /* simulate being outside the app window */
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background-image:
+      radial-gradient(ellipse 80% 60% at 20% 0%, rgba(0,229,255,.05), transparent 60%),
+      radial-gradient(ellipse 60% 50% at 90% 100%, rgba(167,139,250,.05), transparent 60%);
+  }
+
+  /* ============ Borderless window frame ============ */
+  .window {
+    width: 1280px;
+    height: 800px;
+    background: var(--bg-window);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-l);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    box-shadow:
+      0 0 0 1px rgba(0,229,255,.06),
+      0 24px 80px rgba(0,0,0,.7),
+      0 0 120px rgba(0,229,255,.05);
+  }
+
+  /* ============ Title bar ============ */
+  .titlebar {
+    height: 40px;
+    flex: 0 0 40px;
+    display: flex;
+    align-items: center;
+    background: var(--bg-window);
+    border-bottom: 1px solid var(--border);
+    -webkit-app-region: drag; /* Tauri: makes this the drag region */
+    user-select: none;
+  }
+
+  .titlebar-brand {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 14px;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: .12em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+  }
+
+  .brand-dot {
+    width: 8px; height: 8px;
+    border-radius: 50%;
+    background: var(--primary);
+    box-shadow: 0 0 8px var(--primary), 0 0 20px rgba(0,229,255,.4);
+  }
+
+  .titlebar-spacer { flex: 1; }
+
+  .titlebar-status {
+    font-size: 12px;
+    color: var(--text-muted);
+    padding-right: 14px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .window-controls {
+    display: flex;
+    -webkit-app-region: no-drag;
+  }
+
+  .win-btn {
+    width: 46px; height: 40px;
+    display: flex; align-items: center; justify-content: center;
+    background: transparent;
+    border: none;
+    color: var(--text-faint);
+    cursor: pointer;
+    font-size: 13px;
+    transition: background .15s, color .15s;
+  }
+  .win-btn:hover { background: var(--surface-high); color: var(--text-strong); }
+  .win-btn.close:hover { background: rgba(255,71,87,.15); color: var(--danger); }
+
+  /* ============ Body layout ============ */
+  .body { flex: 1; display: flex; min-height: 0; }
+
+  /* ============ Sidebar ============ */
+  .sidebar {
+    width: 216px;
+    flex: 0 0 216px;
+    background: var(--bg-window);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    padding: 12px 10px;
+    gap: 2px;
+  }
+
+  .nav-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 12px;
+    border-radius: var(--radius-m);
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-muted);
+    font: inherit;
+    font-size: 13.5px;
+    cursor: pointer;
+    text-align: left;
+    width: 100%;
+    transition: background .15s, color .15s, border-color .15s;
+  }
+  .nav-item svg { flex: 0 0 16px; }
+  .nav-item:hover { color: var(--text-strong); background: var(--surface); }
+  .nav-item.active {
+    color: var(--primary);
+    background: var(--primary-glow);
+    border-color: rgba(0,229,255,.25);
+    box-shadow: inset 0 0 12px rgba(0,229,255,.05);
+  }
+  .nav-item .badge-count {
+    margin-left: auto;
+    font-size: 11px;
+    padding: 1px 7px;
+    border-radius: 20px;
+    background: var(--surface-high);
+    border: 1px solid var(--border);
+    color: var(--text-muted);
+  }
+  .nav-item.active .badge-count { color: var(--primary-dim); border-color: rgba(0,229,255,.25); background: rgba(0,229,255,.08); }
+
+  .sidebar-footer {
+    margin-top: auto;
+    padding: 10px 12px;
+    border-top: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .avatar {
+    width: 30px; height: 30px;
+    border-radius: 50%;
+    background: linear-gradient(135deg, rgba(0,229,255,.25), rgba(167,139,250,.25));
+    border: 1px solid var(--border-strong);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 12px; font-weight: 700; color: var(--text-strong);
+  }
+  .sidebar-footer .who { line-height: 1.2; }
+  .sidebar-footer .who b { display: block; color: var(--text-strong); font-size: 13px; font-weight: 600; }
+  .sidebar-footer .who span { font-size: 11.5px; color: var(--text-faint); }
+
+  /* ============ Main ============ */
+  .main {
+    flex: 1;
+    min-width: 0;
+    overflow-y: auto;
+    padding: 28px 32px 40px;
+  }
+
+  .view { display: none; }
+  .view.active { display: block; }
+
+  .page-head {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    margin-bottom: 24px;
+  }
+  .page-head h1 {
+    font-size: 22px;
+    font-weight: 700;
+    color: var(--text-strong);
+    letter-spacing: -.01em;
+  }
+  .page-head .sub { color: var(--text-muted); font-size: 13px; margin-top: 4px; }
+
+  /* ============ Buttons ============ */
+  .btn {
+    font: inherit;
+    font-size: 13.5px;
+    font-weight: 600;
+    padding: 9px 18px;
+    border-radius: var(--radius-m);
+    border: 1px solid var(--border-strong);
+    background: var(--surface-high);
+    color: var(--text-strong);
+    cursor: pointer;
+    transition: border-color .15s, background .15s, box-shadow .15s;
+  }
+  .btn:hover { border-color: var(--text-faint); }
+
+  .btn-primary {
+    background: rgba(0,229,255,.1);
+    border-color: rgba(0,229,255,.4);
+    color: var(--primary);
+    box-shadow: 0 0 16px rgba(0,229,255,.12);
+  }
+  .btn-primary:hover {
+    background: rgba(0,229,255,.16);
+    border-color: rgba(0,229,255,.6);
+    box-shadow: 0 0 22px rgba(0,229,255,.2);
+  }
+
+  .btn-approve {
+    background: var(--secondary-glow);
+    border-color: rgba(255,45,149,.45);
+    color: var(--secondary);
+    box-shadow: 0 0 16px rgba(255,45,149,.14);
+  }
+  .btn-approve:hover {
+    background: rgba(255,45,149,.18);
+    border-color: rgba(255,45,149,.65);
+    box-shadow: 0 0 26px rgba(255,45,149,.22);
+  }
+
+  .btn-ghost { background: transparent; border-color: var(--border); color: var(--text-muted); }
+  .btn-ghost:hover { color: var(--text-strong); }
+
+  /* ============ Cards ============ */
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-l);
+    padding: 18px 20px;
+  }
+  .card.hoverable { cursor: pointer; transition: border-color .15s, transform .15s, box-shadow .15s; }
+  .card.hoverable:hover {
+    border-color: var(--border-strong);
+    box-shadow: 0 8px 24px rgba(0,0,0,.35);
+    transform: translateY(-1px);
+  }
+
+  /* ============ Status pills ============ */
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11.5px;
+    font-weight: 600;
+    letter-spacing: .04em;
+    padding: 3px 10px;
+    border-radius: 20px;
+    border: 1px solid;
+    white-space: nowrap;
+  }
+  .pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; box-shadow: 0 0 6px currentColor; }
+  .pill.running   { color: var(--info);    border-color: rgba(96,165,250,.35);  background: rgba(96,165,250,.08); }
+  .pill.needs     { color: var(--warning); border-color: rgba(250,204,21,.35);  background: rgba(250,204,21,.08); }
+  .pill.approval  { color: var(--secondary); border-color: rgba(255,45,149,.35); background: var(--secondary-glow); }
+  .pill.ordered   { color: var(--success); border-color: rgba(52,240,164,.35);  background: rgba(52,240,164,.08); }
+  .pill.failed    { color: var(--danger);  border-color: rgba(255,71,87,.35);   background: rgba(255,71,87,.08); }
+  .pill.planned   { color: var(--info);    border-color: rgba(96,165,250,.3);   background: rgba(96,165,250,.07); }
+  .pill.added     { color: var(--success); border-color: rgba(52,240,164,.3);   background: rgba(52,240,164,.07); }
+  .pill.oos       { color: var(--danger);  border-color: rgba(255,71,87,.3);    background: rgba(255,71,87,.07); }
+
+  /* ============ Dashboard ============ */
+  .stat-row {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 14px;
+    margin-bottom: 24px;
+  }
+  .stat { position: relative; overflow: hidden; }
+  .stat .label { font-size: 12px; color: var(--text-muted); text-transform: uppercase; letter-spacing: .08em; }
+  .stat .value { font-size: 26px; font-weight: 700; color: var(--text-strong); margin-top: 6px; font-variant-numeric: tabular-nums; }
+  .stat .delta { font-size: 12px; margin-top: 2px; color: var(--text-faint); }
+  .stat.cyan::after   { content: ""; position: absolute; inset: 0 auto 0 0; width: 2px; background: var(--primary); box-shadow: 0 0 10px var(--primary); }
+  .stat.magenta::after{ content: ""; position: absolute; inset: 0 auto 0 0; width: 2px; background: var(--secondary); box-shadow: 0 0 10px var(--secondary); }
+  .stat.violet::after { content: ""; position: absolute; inset: 0 auto 0 0; width: 2px; background: var(--accent); box-shadow: 0 0 10px var(--accent); }
+  .stat.green::after  { content: ""; position: absolute; inset: 0 auto 0 0; width: 2px; background: var(--success); box-shadow: 0 0 10px var(--success); }
+
+  .section-title {
+    font-size: 13px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: .1em;
+    color: var(--text-muted);
+    margin: 28px 0 12px;
+  }
+
+  .run-row {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    margin-bottom: 10px;
+  }
+  .run-row .mode-chip {
+    font-size: 11px;
+    font-family: var(--mono);
+    color: var(--accent);
+    background: var(--accent-glow);
+    border: 1px solid rgba(167,139,250,.3);
+    padding: 2px 8px;
+    border-radius: var(--radius-s);
+  }
+  .run-row .title { color: var(--text-strong); font-weight: 600; flex: 1; min-width: 0; }
+  .run-row .meta { color: var(--text-faint); font-size: 12.5px; white-space: nowrap; }
+  .run-row .open {
+    color: var(--text-muted); background: none; border: none; cursor: pointer;
+    font: inherit; font-size: 13px; padding: 4px 8px; border-radius: var(--radius-s);
+  }
+  .run-row .open:hover { color: var(--primary); background: var(--primary-glow); }
+
+  /* ============ Run details ============ */
+  .run-head {
+    display: flex; align-items: center; gap: 14px; margin-bottom: 6px;
+  }
+  .back-link {
+    background: none; border: none; color: var(--text-muted); cursor: pointer;
+    font: inherit; font-size: 13px; display: inline-flex; align-items: center; gap: 6px;
+    padding: 4px 8px; border-radius: var(--radius-s); margin-bottom: 14px;
+  }
+  .back-link:hover { color: var(--primary); background: var(--primary-glow); }
+
+  .timeline { position: relative; margin-top: 20px; padding-left: 26px; }
+  .timeline::before {
+    content: "";
+    position: absolute;
+    left: 8px; top: 8px; bottom: 8px;
+    width: 2px;
+    background: linear-gradient(var(--border-strong), var(--border));
+  }
+
+  .step { position: relative; margin-bottom: 14px; }
+  .step .node {
+    position: absolute;
+    left: -26px; top: 14px;
+    width: 12px; height: 12px;
+    border-radius: 50%;
+    border: 2px solid var(--border-strong);
+    background: var(--bg-window);
+  }
+  .step.thought .node      { border-color: var(--accent);    box-shadow: 0 0 8px rgba(167,139,250,.5); }
+  .step.action .node       { border-color: var(--primary);   box-shadow: 0 0 8px rgba(0,229,255,.5); }
+  .step.observation .node  { border-color: var(--info);      box-shadow: 0 0 8px rgba(96,165,250,.5); }
+  .step.human .node        { border-color: var(--warning);   box-shadow: 0 0 8px rgba(250,204,21,.5); }
+  .step.reflection .node   { border-color: var(--success);   box-shadow: 0 0 8px rgba(52,240,164,.5); }
+  .step.plan .node         { border-color: var(--text-muted); }
+
+  .step-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-m);
+    padding: 12px 16px;
+  }
+  .step.thought     .step-card { border-color: rgba(167,139,250,.25); background: linear-gradient(0deg, var(--surface), var(--surface)) , var(--surface); box-shadow: inset 3px 0 0 var(--accent); }
+  .step.action      .step-card { box-shadow: inset 3px 0 0 var(--primary); }
+  .step.observation .step-card { box-shadow: inset 3px 0 0 var(--info); }
+  .step.human       .step-card { box-shadow: inset 3px 0 0 var(--warning); border-color: rgba(250,204,21,.3); }
+  .step.reflection  .step-card { box-shadow: inset 3px 0 0 var(--success); }
+
+  .step-head {
+    display: flex; align-items: center; gap: 10px; margin-bottom: 6px;
+  }
+  .step-kind {
+    font-size: 11px;
+    font-family: var(--mono);
+    text-transform: uppercase;
+    letter-spacing: .08em;
+    padding: 2px 8px;
+    border-radius: var(--radius-s);
+    border: 1px solid var(--border);
+    color: var(--text-muted);
+  }
+  .step.thought .step-kind     { color: var(--accent); border-color: rgba(167,139,250,.3); }
+  .step.action .step-kind      { color: var(--primary); border-color: rgba(0,229,255,.3); }
+  .step.observation .step-kind { color: var(--info); border-color: rgba(96,165,250,.3); }
+  .step.human .step-kind       { color: var(--warning); border-color: rgba(250,204,21,.3); }
+  .step.reflection .step-kind  { color: var(--success); border-color: rgba(52,240,164,.3); }
+
+  .step-seq { font-size: 11.5px; color: var(--text-faint); font-family: var(--mono); }
+  .step-body { font-size: 13.5px; color: var(--text); line-height: 1.55; }
+  .step-body code {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--primary-dim);
+    background: var(--primary-glow);
+    padding: 1px 6px;
+    border-radius: 4px;
+  }
+
+  .ask-card {
+    margin-top: 24px;
+    background: linear-gradient(180deg, rgba(250,204,21,.06), transparent 40%), var(--surface);
+    border: 1px solid rgba(250,204,21,.35);
+    border-radius: var(--radius-l);
+    padding: 18px 20px;
+    box-shadow: 0 0 30px rgba(250,204,21,.06);
+  }
+  .ask-card h3 { color: var(--warning); font-size: 14px; margin-bottom: 6px; display: flex; gap: 8px; align-items: center; }
+  .ask-card p { margin-bottom: 12px; }
+  .ask-row { display: flex; gap: 10px; }
+  .input {
+    flex: 1;
+    background: var(--bg-app);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-m);
+    padding: 10px 14px;
+    color: var(--text-strong);
+    font: inherit;
+    outline: none;
+    transition: border-color .15s, box-shadow .15s;
+  }
+  .input:focus {
+    border-color: rgba(0,229,255,.5);
+    box-shadow: 0 0 0 3px rgba(0,229,255,.1), 0 0 14px rgba(0,229,255,.1);
+  }
+
+  /* ============ Cart ============ */
+  .cart-layout { display: grid; grid-template-columns: 1fr 300px; gap: 20px; align-items: start; }
+
+  table { width: 100%; border-collapse: collapse; }
+  th {
+    text-align: left;
+    font-size: 11.5px;
+    text-transform: uppercase;
+    letter-spacing: .08em;
+    color: var(--text-faint);
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--border);
+    font-weight: 600;
+  }
+  td { padding: 12px; border-bottom: 1px solid var(--border); font-size: 13.5px; }
+  tr:last-child td { border-bottom: none; }
+  td.name { color: var(--text-strong); font-weight: 500; }
+  td.price, td.qty { font-variant-numeric: tabular-nums; }
+  td .sub { display: block; font-size: 11.5px; color: var(--text-faint); margin-top: 2px; }
+
+  .qty-controls { display: inline-flex; align-items: center; gap: 8px; }
+  .qty-btn {
+    width: 26px; height: 26px;
+    border-radius: var(--radius-s);
+    border: 1px solid var(--border-strong);
+    background: var(--surface-high);
+    color: var(--text-muted);
+    cursor: pointer;
+    font: inherit;
+    line-height: 1;
+  }
+  .qty-btn:hover { color: var(--primary); border-color: rgba(0,229,255,.4); }
+
+  .summary .row { display: flex; justify-content: space-between; padding: 8px 0; font-size: 13.5px; }
+  .summary .row.total { border-top: 1px solid var(--border); margin-top: 8px; padding-top: 14px; font-size: 16px; font-weight: 700; color: var(--text-strong); }
+  .summary .hint {
+    margin-top: 14px;
+    font-size: 12px;
+    color: var(--text-faint);
+    line-height: 1.5;
+    padding: 10px 12px;
+    border: 1px dashed var(--border-strong);
+    border-radius: var(--radius-m);
+  }
+  .full-width { width: 100%; margin-top: 16px; }
+
+  /* ============ Inventory ============ */
+  .inv-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+  .inv-item { display: flex; align-items: center; gap: 14px; }
+  .inv-item .glyph {
+    width: 40px; height: 40px;
+    border-radius: var(--radius-m);
+    background: var(--primary-glow);
+    border: 1px solid rgba(0,229,255,.2);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 18px;
+  }
+  .inv-item .name { color: var(--text-strong); font-weight: 600; font-size: 13.5px; }
+  .inv-item .qty { font-family: var(--mono); font-size: 12px; color: var(--text-muted); margin-top: 2px; }
+  .meter { height: 4px; border-radius: 2px; background: var(--surface-high); margin-top: 6px; overflow: hidden; width: 140px; }
+  .meter i { display: block; height: 100%; border-radius: 2px; background: var(--primary); box-shadow: 0 0 6px rgba(0,229,255,.5); }
+  .meter.low i { background: var(--danger); box-shadow: 0 0 6px rgba(255,71,87,.5); }
+  .meter.mid i { background: var(--warning); box-shadow: 0 0 6px rgba(250,204,21,.5); }
+
+  /* ============ Recipes ============ */
+  .recipe-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+  .recipe-card .top { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 10px; }
+  .recipe-card h3 { color: var(--text-strong); font-size: 15px; font-weight: 600; line-height: 1.3; }
+  .fav { background: none; border: none; cursor: pointer; font-size: 16px; color: var(--text-faint); transition: color .15s, text-shadow .15s; }
+  .fav.on { color: var(--secondary); text-shadow: 0 0 8px rgba(255,45,149,.6); }
+  .recipe-card .src { font-size: 11px; font-family: var(--mono); padding: 2px 8px; border-radius: var(--radius-s); border: 1px solid var(--border); color: var(--text-faint); }
+  .recipe-card .src.generated { color: var(--accent); border-color: rgba(167,139,250,.3); background: var(--accent-glow); }
+  .recipe-card .ings { font-size: 12.5px; color: var(--text-muted); line-height: 1.6; margin-top: 8px; }
+  .recipe-card .foot { margin-top: 14px; display: flex; gap: 8px; }
+
+  /* ============ Settings ============ */
+  .settings-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; align-items: start; }
+  .field { margin-bottom: 16px; }
+  .field:last-child { margin-bottom: 0; }
+  .field label { display: block; font-size: 12px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: .06em; margin-bottom: 6px; }
+  .field .input { width: 100%; }
+  .tag-list { display: flex; flex-wrap: wrap; gap: 8px; }
+  .tag {
+    font-size: 12.5px;
+    padding: 4px 12px;
+    border-radius: 20px;
+    border: 1px solid rgba(255,71,87,.35);
+    color: var(--danger);
+    background: rgba(255,71,87,.07);
+  }
+  .tag.pref { border-color: rgba(96,165,250,.35); color: var(--info); background: rgba(96,165,250,.07); }
+  .tag.add { border-style: dashed; border-color: var(--border-strong); color: var(--text-muted); background: transparent; cursor: pointer; }
+  .keychain-note {
+    display: flex; gap: 10px;
+    font-size: 12.5px;
+    color: var(--text-muted);
+    line-height: 1.5;
+    background: rgba(52,240,164,.05);
+    border: 1px solid rgba(52,240,164,.2);
+    border-radius: var(--radius-m);
+    padding: 12px 14px;
+  }
+  .keychain-note b { color: var(--success); }
+
+  /* ============ Scrollbar ============ */
+  ::-webkit-scrollbar { width: 10px; }
+  ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 5px; border: 2px solid var(--bg-window); }
+  ::-webkit-scrollbar-thumb:hover { background: var(--border-strong); }
+  ::-webkit-scrollbar-track { background: transparent; }
+</style>
+</head>
+<body>
+
+<div class="window">
+  <!-- ===== Title bar (drag region for Tauri) ===== -->
+  <div class="titlebar">
+    <div class="titlebar-brand">
+      <span class="brand-dot"></span>
+      Meal&nbsp;Planner
+    </div>
+    <div class="titlebar-spacer"></div>
+    <div class="titlebar-status">
+      <span class="pill needs">Run · needs input</span>
+    </div>
+    <div class="window-controls">
+      <button class="win-btn" title="Minimize">&#8211;</button>
+      <button class="win-btn" title="Maximize">&#9633;</button>
+      <button class="win-btn close" title="Close">&#10005;</button>
+    </div>
+  </div>
+
+  <div class="body">
+    <!-- ===== Sidebar ===== -->
+    <nav class="sidebar">
+      <button class="nav-item active" data-view="dashboard">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="1" y="1" width="6" height="6" rx="1.5" stroke="currentColor" stroke-width="1.5"/><rect x="9" y="1" width="6" height="6" rx="1.5" stroke="currentColor" stroke-width="1.5"/><rect x="1" y="9" width="6" height="6" rx="1.5" stroke="currentColor" stroke-width="1.5"/><rect x="9" y="9" width="6" height="6" rx="1.5" stroke="currentColor" stroke-width="1.5"/></svg>
+        Dashboard
+      </button>
+      <button class="nav-item" data-view="runs">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M2 4h12M2 8h8M2 12h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+        Planning runs
+        <span class="badge-count">3</span>
+      </button>
+      <button class="nav-item" data-view="cart">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M1 1h2.2l1.6 8.5a1.5 1.5 0 0 0 1.5 1.2h5.6a1.5 1.5 0 0 0 1.5-1.2L14.5 4H4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="6" cy="13.5" r="1.2" fill="currentColor"/><circle cx="11.5" cy="13.5" r="1.2" fill="currentColor"/></svg>
+        Cart
+        <span class="badge-count">12</span>
+      </button>
+      <button class="nav-item" data-view="inventory">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M2 5.5 8 2l6 3.5v5L8 14l-6-3.5v-5Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M2 5.5 8 9l6-3.5M8 9v5" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>
+        Inventory
+      </button>
+      <button class="nav-item" data-view="recipes">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M3 2h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1Z" stroke="currentColor" stroke-width="1.5"/><path d="M5.5 5.5h5M5.5 8h5M5.5 10.5h3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+        Recipes
+      </button>
+      <button class="nav-item" data-view="settings">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="2.2" stroke="currentColor" stroke-width="1.5"/><path d="M8 1.5v2M8 12.5v2M14.5 8h-2M3.5 8h-2M12.6 3.4l-1.4 1.4M4.8 11.2l-1.4 1.4M12.6 12.6l-1.4-1.4M4.8 4.8 3.4 3.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+        Settings
+      </button>
+
+      <div class="sidebar-footer">
+        <div class="avatar">HL</div>
+        <div class="who">
+          <b>Heth</b>
+          <span>Store: ICA None, Stockholm</span>
+        </div>
+      </div>
+    </nav>
+
+    <!-- ===== Main ===== -->
+    <main class="main">
+
+      <!-- ========== Dashboard ========== -->
+      <section class="view active" id="view-dashboard">
+        <div class="page-head">
+          <div>
+            <h1>Good morning, Heth</h1>
+            <div class="sub">Thursday 24 December · 1 run needs your input</div>
+          </div>
+          <button class="btn btn-primary">▶ &nbsp;Start new run</button>
+        </div>
+
+        <div class="stat-row">
+          <div class="card stat cyan">
+            <div class="label">Planned meals</div>
+            <div class="value">7</div>
+            <div class="delta">this week</div>
+          </div>
+          <div class="card stat violet">
+            <div class="label">Active run</div>
+            <div class="value">1</div>
+            <div class="delta">step 6 of ~12</div>
+          </div>
+          <div class="card stat magenta">
+            <div class="label">Cart total</div>
+            <div class="value">412<span style="font-size:15px;color:var(--text-muted)"> kr</span></div>
+            <div class="delta">12 items · awaiting approval</div>
+          </div>
+          <div class="card stat green">
+            <div class="label">Inventory</div>
+            <div class="value">3</div>
+            <div class="delta">items running low</div>
+          </div>
+        </div>
+
+        <div class="section-title">Recent runs</div>
+        <div class="card" style="padding:8px 16px">
+          <div class="run-row" style="padding:10px 0">
+            <span class="mode-chip">liked</span>
+            <span class="title">Plan my week — liked recipes</span>
+            <span class="pill needs">needs_input</span>
+            <span class="meta">started 12:02</span>
+            <button class="open" data-view="runs">Open →</button>
+          </div>
+          <div class="run-row" style="padding:10px 0">
+            <span class="mode-chip">inventory</span>
+            <span class="title">Use up what's in stock</span>
+            <span class="pill approval">awaiting_approval</span>
+            <span class="meta">Mon 22 Dec</span>
+            <button class="open" data-view="cart">Review cart →</button>
+          </div>
+          <div class="run-row" style="padding:10px 0">
+            <span class="mode-chip">new</span>
+            <span class="title">Weeknight ideas for two</span>
+            <span class="pill ordered">ordered</span>
+            <span class="meta">Thu 18 Dec</span>
+            <button class="open">View →</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ========== Run details ========== -->
+      <section class="view" id="view-runs">
+        <button class="back-link" data-view="dashboard">← Back to dashboard</button>
+        <div class="page-head" style="margin-bottom:8px">
+          <div>
+            <div class="run-head">
+              <h1>Plan my week — liked recipes</h1>
+              <span class="pill needs">needs_input</span>
+            </div>
+            <div class="sub">mode <code style="font-family:var(--mono);color:var(--accent)">liked</code> · 7 portions · started 12:02 · budget 500 kr</div>
+          </div>
+          <div style="display:flex;gap:10px">
+            <button class="btn btn-ghost">Cancel run</button>
+          </div>
+        </div>
+
+        <div class="timeline">
+          <div class="step plan">
+            <span class="node"></span>
+            <div class="step-card">
+              <div class="step-head"><span class="step-kind">plan</span><span class="step-seq">#1</span></div>
+              <div class="step-body">Split into steps: check inventory → pick recipes from favorites → validate allergies → search ICA products → build cart → reflect.</div>
+            </div>
+          </div>
+          <div class="step thought">
+            <span class="node"></span>
+            <div class="step-card">
+              <div class="step-head"><span class="step-kind">thought</span><span class="step-seq">#2</span></div>
+              <div class="step-body">The user liked <b>Kycklinggryta med curry</b> last week and has rice and coconut milk in inventory. Two of the seven portions can reuse those.</div>
+            </div>
+          </div>
+          <div class="step action">
+            <span class="node"></span>
+            <div class="step-head-placeholder"></span>
+            <div class="step-card">
+              <div class="step-head"><span class="step-kind">action</span><span class="step-seq">#3</span></div>
+              <div class="step-body">Called <code>ica.search("kycklingfilé")</code> — 4 matches at store 267.</div>
+            </div>
+          </div>
+          <div class="step observation">
+            <span class="node"></span>
+            <div class="step-card">
+              <div class="step-head"><span class="step-kind">observation</span><span class="step-seq">#4</span></div>
+              <div class="step-body">ICA Basic kycklingfilé 500&nbsp;g — 64.50&nbsp;kr, in stock. Chose this over alternatives (cheapest per kg, matches <code>INGREDIENT_PRODUCT</code> memory from previous run).</div>
+            </div>
+          </div>
+          <div class="step reflection">
+            <span class="node"></span>
+            <div class="step-card">
+              <div class="step-head"><span class="step-kind">check</span><span class="step-seq">#5</span></div>
+              <div class="step-body">Allergy validation passed for all 5 candidate recipes (no allergens matched against profile restrictions).</div>
+            </div>
+          </div>
+          <div class="step human">
+            <span class="node"></span>
+            <div class="step-card">
+              <div class="step-head"><span class="step-kind">ask_user</span><span class="step-seq">#6</span></div>
+              <div class="step-body">Paused the run — see question below.</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="ask-card">
+          <h3>⏸ &nbsp;The assistant needs your input</h3>
+          <p>"You're out of <b>garlic</b> and I couldn't find a substitute you'd like. Should I skip recipes that need fresh garlic, or add it to the cart anyway?"</p>
+          <div class="ask-row">
+            <input class="input" type="text" placeholder="Type your answer…">
+            <button class="btn btn-primary">Answer &amp; resume</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ========== Cart ========== -->
+      <section class="view" id="view-cart">
+        <div class="page-head">
+          <div>
+            <h1>Cart review</h1>
+            <div class="sub">Run "Use up what's in stock" · awaiting your approval</div>
+          </div>
+        </div>
+
+        <div class="cart-layout">
+          <div class="card" style="padding:6px 8px">
+            <table>
+              <thead>
+                <tr><th>Product</th><th>Status</th><th>Qty</th><th style="text-align:right">Price</th></tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td class="name">ICA Kycklingfilé <span class="sub">500 g · ica:732123…</span></td>
+                  <td><span class="pill added">added</span></td>
+                  <td><span class="qty-controls"><button class="qty-btn">−</button> 2 <button class="qty-btn">+</button></span></td>
+                  <td class="price" style="text-align:right">129.00</td>
+                </tr>
+                <tr>
+                  <td class="name">Kockens Matlagningsgrädde <span class="sub">1.5 dl · ica:731104…</span></td>
+                  <td><span class="pill added">added</span></td>
+                  <td><span class="qty-controls"><button class="qty-btn">−</button> 1 <button class="qty-btn">+</button></span></td>
+                  <td class="price" style="text-align:right">24.50</td>
+                </tr>
+                <tr>
+                  <td class="name">Broccolibukett <span class="sub">350 g · ica:734001…</span></td>
+                  <td><span class="pill oos">out_of_stock</span></td>
+                  <td><span class="qty-controls"><button class="qty-btn">−</button> 0 <button class="qty-btn">+</button></span></td>
+                  <td class="price" style="text-align:right;color:var(--text-faint)">—</td>
+                </tr>
+                <tr>
+                  <td class="name">Gul lök <span class="sub">1 kg nätförpackning · planned</span></td>
+                  <td><span class="pill planned">planned</span></td>
+                  <td><span class="qty-controls"><button class="qty-btn">−</button> 1 <button class="qty-btn">+</button></span></td>
+                  <td class="price" style="text-align:right">18.90</td>
+                </tr>
+                <tr>
+                  <td class="name">Basmatiris <span class="sub">1 kg · ica:731863…</span></td>
+                  <td><span class="pill added">added</span></td>
+                  <td><span class="qty-controls"><button class="qty-btn">−</button> 1 <button class="qty-btn">+</button></span></td>
+                  <td class="price" style="text-align:right">32.00</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="card summary">
+            <div class="row"><span>Items</span><span>12</span></div>
+            <div class="row"><span>Out of stock</span><span style="color:var(--danger)">1</span></div>
+            <div class="row"><span>Estimated total</span><span>412.40 kr</span></div>
+            <div class="row total"><span>Total</span><span>412.40 kr</span></div>
+            <button class="btn btn-approve full-width">Approve &amp; send to ICA</button>
+            <button class="btn btn-ghost full-width">Ask for changes</button>
+            <div class="hint">Checkout and payment always happen on <b>ICA's own website</b>. This app never pays for you.</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ========== Inventory ========== -->
+      <section class="view" id="view-inventory">
+        <div class="page-head">
+          <div>
+            <h1>Inventory</h1>
+            <div class="sub">Updated automatically when orders are confirmed and meals are cooked · editable anytime</div>
+          </div>
+          <button class="btn">+ Add item</button>
+        </div>
+
+        <div class="inv-grid">
+          <div class="card inv-item">
+            <div class="glyph">🍚</div>
+            <div>
+              <div class="name">Rice (basmati)</div>
+              <div class="qty">820 g</div>
+              <div class="meter mid" style="width:140px"><i style="width:55%"></i></div>
+            </div>
+          </div>
+          <div class="card inv-item">
+            <div class="glyph">🥥</div>
+            <div>
+              <div class="name">Coconut milk</div>
+              <div class="qty">400 ml</div>
+              <div class="meter"><i style="width:80%"></i></div>
+            </div>
+          </div>
+          <div class="card inv-item">
+            <div class="glyph">🧄</div>
+            <div>
+              <div class="name">Garlic</div>
+              <div class="qty">0 pcs</div>
+              <div class="meter low"><i style="width:2%"></i></div>
+            </div>
+          </div>
+          <div class="card inv-item">
+            <div class="glyph">🧀</div>
+            <div>
+              <div class="name">Grated cheese</div>
+              <div class="qty">120 g</div>
+              <div class="meter low"><i style="width:12%"></i></div>
+            </div>
+          </div>
+          <div class="card inv-item">
+            <div class="glyph">🫒</div>
+            <div>
+              <div class="name">Olive oil</div>
+              <div class="qty">550 ml</div>
+              <div class="meter"><i style="width:70%"></i></div>
+            </div>
+          </div>
+          <div class="card inv-item">
+            <div class="glyph">🥚</div>
+            <div>
+              <div class="name">Eggs</div>
+              <div class="qty">4 pcs</div>
+              <div class="meter low"><i style="width:15%"></i></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ========== Recipes ========== -->
+      <section class="view" id="view-recipes">
+        <div class="page-head">
+          <div>
+            <h1>Recipe bank</h1>
+            <div class="sub">14 recipes · 6 favorites · validated against your allergies</div>
+          </div>
+          <div style="display:flex;gap:10px">
+            <button class="btn btn-ghost">⌕ Search</button>
+            <button class="btn btn-primary">+ Add recipe</button>
+          </div>
+        </div>
+
+        <div class="recipe-grid">
+          <div class="card hoverable recipe-card">
+            <div class="top">
+              <h3>Kycklinggryta med curry</h3>
+              <button class="fav on">★</button>
+            </div>
+            <span class="src user">user</span>
+            <div class="ings">kycklingfilé · curry · kokosmjölk · ris · lök · vitlök</div>
+            <div class="foot">
+              <button class="btn btn-ghost" style="padding:6px 12px;font-size:12.5px">Edit</button>
+              <button class="btn btn-ghost" style="padding:6px 12px;font-size:12.5px">Mark cooked</button>
+            </div>
+          </div>
+          <div class="card hoverable recipe-card">
+            <div class="top">
+              <h3>Krämig svampsovs med tagliatelle</h3>
+              <button class="fav on">★</button>
+            </div>
+            <span class="src user">user</span>
+            <div class="ings">champinjoner · grädde · tagliatelle · smör · parmesan</div>
+            <div class="foot">
+              <button class="btn btn-ghost" style="padding:6px 12px;font-size:12.5px">Edit</button>
+              <button class="btn btn-ghost" style="padding:6px 12px;font-size:12.5px">Mark cooked</button>
+            </div>
+          </div>
+          <div class="card hoverable recipe-card">
+            <div class="top">
+              <h3>Ugnsbakad lax med potatis</h3>
+              <button class="fav">☆</button>
+            </div>
+            <span class="src generated">generated</span>
+            <div class="ings">laxfilé · potatis · dill · citron · smör</div>
+            <div class="foot">
+              <button class="btn btn-ghost" style="padding:6px 12px;font-size:12.5px">Edit</button>
+              <button class="btn btn-ghost" style="padding:6px 12px;font-size:12.5px">Mark cooked</button>
+            </div>
+          </div>
+          <div class="card hoverable recipe-card">
+            <div class="top">
+              <h3>Rödisstuggu med ärter</h3>
+              <button class="fav on">★</button>
+            </div>
+            <span class="src user">user</span>
+            <div class="ings">nötfräskött · rödisser · frysta ärter · gräddfil</div>
+            <div class="foot">
+              <button class="btn btn-ghost" style="padding:6px 12px;font-size:12.5px">Edit</button>
+              <button class="btn btn-ghost" style="padding:6px 12px;font-size:12.5px">Mark cooked</button>
+            </div>
+          </div>
+          <div class="card hoverable recipe-card">
+            <div class="top">
+              <h3>Halloumi med vattenmelon &amp; mynta</h3>
+              <button class="fav">☆</button>
+            </div>
+            <span class="src generated">generated</span>
+            <div class="ings">halloumi · vattenmelon · mynta · rödlök</div>
+            <div class="foot">
+              <button class="btn btn-ghost" style="padding:6px 12px;font-size:12.5px">Edit</button>
+              <button class="btn btn-ghost" style="padding:6px 12px;font-size:12.5px">Mark cooked</button>
+            </div>
+          </div>
+          <div class="card hoverable recipe-card">
+            <div class="top">
+              <h3>Bønnes gryta med tacos</h3>
+              <button class="fav">☆</button>
+            </div>
+            <span class="src generated">generated</span>
+            <div class="ings">nötdeg · tacokrydda · majsgryn · lime</div>
+            <div class="foot">
+              <button class="btn btn-ghost" style="padding:6px 12px;font-size:12.5px">Edit</button>
+              <button class="btn btn-ghost" style="padding:6px 12px;font-size:12.5px">Mark cooked</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ========== Settings ========== -->
+      <section class="view" id="view-settings">
+        <div class="page-head">
+          <div>
+            <h1>Settings</h1>
+            <div class="sub">Profile, store and assistant configuration</div>
+          </div>
+        </div>
+
+        <div class="settings-grid">
+          <div class="card">
+            <div class="field">
+              <label>Profile name</label>
+              <input class="input" value="Heth">
+            </div>
+            <div class="field">
+              <label>Portions per week</label>
+              <input class="input" type="number" value="7">
+            </div>
+            <div class="field">
+              <label>ICA store</label>
+              <input class="input" value="267 — None, Stockholm">
+            </div>
+            <div class="field">
+              <label>ICA session</label>
+              <div style="display:flex;gap:10px;align-items:center">
+                <span class="pill ordered">signed in</span>
+                <button class="btn btn-ghost" style="padding:6px 12px;font-size:12.5px">Re-sign in (BankID)</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="field">
+              <label>LLM provider</label>
+              <input class="input" value="Anthropic · claude-sonnet-4-5">
+            </div>
+            <div class="field">
+              <label>API key</label>
+              <div class="keychain-note">
+                <span>🔐</span>
+                <span><b>In OS keychain.</b> Keys and ICA session cookies are encrypted by the OS and never stored in the database, logs or code.</span>
+              </div>
+            </div>
+            <div class="field">
+              <label>Allergies &amp; preferences</label>
+              <div class="tag-list">
+                <span class="tag">⚠ Nötnötter</span>
+                <span class="tag">⚠ Skaldjur</span>
+                <span class="tag pref">Laktosleaner</span>
+                <span class="tag pref">Vegetariskt 1 dag/vecka</span>
+                <span class="tag add">+ Add</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+    </main>
+  </div>
+</div>
+
+<script>
+  const navItems = document.querySelectorAll('.nav-item');
+  const views = document.querySelectorAll('.view');
+
+  function show(name) {
+    views.forEach(v => v.classList.toggle('active', v.id === 'view-' + name));
+    navItems.forEach(n => n.classList.toggle('active', n.dataset.view === name));
+    document.querySelector('.main').scrollTop = 0;
+  }
+
+  document.querySelectorAll('[data-view]').forEach(el => {
+    el.addEventListener('click', () => show(el.dataset.view));
+  });
+
+  // window control buttons are decorative in the mockup
+  document.querySelectorAll('.win-btn').forEach(b =>
+    b.addEventListener('click', e => e.stopPropagation()));
+</script>
+</body>
+</html>

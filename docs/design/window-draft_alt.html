@@ -1,0 +1,1128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Meal Planner — Window Draft v2</title>
+<!--
+  Borderless window draft (mockup, single self-contained HTML file).
+  Real implementation notes (Tauri v2):
+    - tauri.conf.json: window.decorations = false, minWidth 1024, minHeight 640
+    - Drag region: data-tauri-drag-region on .titlebar; interactive children
+      (buttons, inputs) get data-tauri-drag-region="false".
+    - Min / max / close invoke Tauri window commands (minimize, toggleMaximize,
+      close) from the React UI — decorative in this mockup.
+    - All data below is sample data only. No secrets, no real ICA account.
+-->
+<style>
+  /* ============ Design tokens (from the brief) ============ */
+  :root {
+    --primary: #00E5FF;  --primary-dim: #00B4CC;  --primary-glow: rgba(0,229,255,.12);
+    --secondary: #FF2D95; --secondary-glow: rgba(255,45,149,.12);
+    --accent: #A78BFA;    --accent-glow: rgba(167,139,250,.12);
+
+    --bg-app: #07090E;  --bg-window: #0B0E16;
+    --surface: #10141F; --surface-high: #151A28;
+    --border: #1E263A;  --border-strong: #2D3854;
+
+    --text-strong: #E6F0FA; --text: #B0BCD2; --text-muted: #748099; --text-faint: #4A546C;
+
+    --success: #34F0A4; --warning: #FACC15; --danger: #FF4757; --info: #60A5FA;
+
+    --radius-s: 6px; --radius-m: 10px; --radius-l: 14px;
+    --font: "Segoe UI", system-ui, -apple-system, sans-serif;
+    --mono: "Cascadia Code", "JetBrains Mono", ui-monospace, Consolas, monospace;
+  }
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html, body { height:100%; }
+  body {
+    font-family: var(--font); font-size:14px; color:var(--text);
+    background: var(--bg-app); overflow:auto;
+    background-image:
+      radial-gradient(ellipse 80% 55% at 15% 0%, rgba(0,229,255,.09), transparent 60%),
+      radial-gradient(ellipse 60% 50% at 95% 100%, rgba(255,45,149,.08), transparent 60%),
+      radial-gradient(ellipse 50% 40% at 60% 110%, rgba(167,139,250,.08), transparent 60%),
+      linear-gradient(rgba(30,38,58,.35) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(30,38,58,.35) 1px, transparent 1px);
+    background-size: auto, auto, auto, 44px 44px, 44px 44px;
+    display:flex; align-items:flex-start; justify-content:center;
+  }
+  button, input, select { font:inherit; }
+  button { cursor:pointer; }
+  :focus-visible { outline:2px solid var(--primary); outline-offset:2px; }
+
+  /* ============ Borderless window ============ */
+  .window {
+    position:relative; width:min(1380px, 100vw); min-width:1024px;
+    height:100dvh; min-height:640px;
+    background:linear-gradient(180deg, #0D111B, var(--bg-window) 18%);
+    border:1px solid var(--border-strong); border-radius: var(--radius-l);
+    overflow:hidden; display:flex; flex-direction:column;
+    box-shadow: 0 0 0 1px rgba(0,229,255,.08), 0 30px 90px rgba(0,0,0,.75),
+                0 0 110px rgba(0,229,255,.07), 0 0 140px rgba(255,45,149,.04);
+  }
+  .window.maximized { width:100vw; height:100dvh; border-radius:0; min-width:0; }
+  /* scanlines — cyberpunk overlay, non-interactive */
+  .window::after {
+    content:""; position:absolute; inset:0; pointer-events:none; z-index:60;
+    background:repeating-linear-gradient(0deg, rgba(255,255,255,.015) 0 1px, transparent 1px 3px);
+  }
+
+  /* ============ Title bar (Windows-style, drag region) ============ */
+  .titlebar {
+    height:42px; flex:0 0 42px; display:flex; align-items:center; gap:12px;
+    padding-left:14px; background:rgba(11,14,22,.85);
+    border-bottom:1px solid var(--border); user-select:none;
+  }
+  .brand { display:flex; align-items:center; gap:9px; font-size:12px; font-weight:700;
+    letter-spacing:.16em; text-transform:uppercase; color:var(--text-strong); }
+  .brand i { width:9px; height:9px; border-radius:50%; background:var(--primary);
+    box-shadow:0 0 10px var(--primary), 0 0 26px rgba(0,229,255,.6); animation:pulse 2.4s infinite; }
+  @keyframes pulse { 50% { box-shadow:0 0 4px var(--primary), 0 0 12px rgba(0,229,255,.3); } }
+  .brand em { font-style:normal; color:var(--secondary); text-shadow:0 0 12px rgba(255,45,149,.6); }
+  .titlebar-spacer { flex:1; }
+  .window-controls { display:flex; height:100%; }
+  .win-btn { width:46px; height:100%; background:transparent; border:none; color:var(--text-muted);
+    font-size:14px; display:flex; align-items:center; justify-content:center; transition:.15s; }
+  .win-btn:hover { background:var(--surface-high); color:var(--text-strong); }
+  .win-btn.close:hover { background:var(--danger); color:#fff; box-shadow:0 0 18px rgba(255,71,87,.5); }
+
+  /* ============ Body / sidebar ============ */
+  .body { flex:1; display:flex; min-height:0; }
+  .sidebar { width:220px; flex:0 0 220px; background:rgba(11,14,22,.6);
+    border-right:1px solid var(--border); padding:14px 12px; display:flex; flex-direction:column; gap:3px; }
+  .nav-item { display:flex; align-items:center; gap:11px; width:100%; padding:10px 12px;
+    border:1px solid transparent; border-left:3px solid transparent; border-radius:var(--radius-m);
+    background:transparent; color:var(--text-muted); font-size:13.5px; text-align:left; transition:.15s; }
+  .nav-item svg { flex:0 0 17px; }
+  .nav-item:hover { color:var(--text-strong); background:var(--surface); }
+  .nav-item.active { color:var(--primary); background:linear-gradient(90deg, var(--primary-glow), transparent);
+    border-color:rgba(0,229,255,.3); border-left-color:var(--primary);
+    box-shadow:0 0 18px rgba(0,229,255,.10), inset 0 0 14px rgba(0,229,255,.05);
+    text-shadow:0 0 10px rgba(0,229,255,.5); }
+  .nav-item .badge-count { margin-left:auto; font-size:11px; padding:2px 8px; border-radius:20px;
+    background:var(--surface-high); border:1px solid var(--border); color:var(--text-muted); }
+  .nav-item.active .badge-count { color:var(--primary-dim); border-color:rgba(0,229,255,.35); background:var(--primary-glow); }
+  .sidebar-footer { margin-top:auto; padding:12px; border:1px solid var(--border); border-radius:var(--radius-m);
+    background:var(--surface); display:flex; gap:10px; align-items:center; }
+  .avatar { width:32px; height:32px; flex:0 0 32px; border-radius:50%;
+    background:linear-gradient(135deg, var(--primary), var(--accent) 55%, var(--secondary));
+    display:flex; align-items:center; justify-content:center; font-size:12px; font-weight:800; color:#07090E; }
+  .sidebar-footer b { display:block; color:var(--text-strong); font-size:13px; }
+  .sidebar-footer span { font-size:11.5px; color:var(--text-faint); }
+
+  /* ============ Main / views ============ */
+  .main { flex:1; min-width:0; overflow-y:auto; padding:28px 32px 44px; }
+  .view { display:none; } .view.active { display:block; animation:fadeIn .22s ease; }
+  @keyframes fadeIn { from { opacity:0; transform:translateY(4px); } }
+  .page-head { display:flex; align-items:flex-end; justify-content:space-between; gap:16px; margin-bottom:22px; }
+  .page-head h1 { font-size:23px; font-weight:800; color:var(--text-strong); letter-spacing:.01em;
+    text-shadow:0 0 24px rgba(0,229,255,.25); }
+  .page-head .sub { color:var(--text-muted); font-size:13px; margin-top:5px; }
+  .section-title { font-size:12px; font-weight:700; text-transform:uppercase; letter-spacing:.14em;
+    color:var(--text-muted); margin:28px 0 12px; }
+  .section-title::before { content:"▸ "; color:var(--secondary); text-shadow:0 0 8px rgba(255,45,149,.7); }
+  .back-link { background:none; border:none; color:var(--text-muted); padding:5px 8px; margin-bottom:12px;
+    border-radius:var(--radius-s); font-size:13px; }
+  .back-link:hover { color:var(--primary); background:var(--primary-glow); }
+
+  /* ============ Buttons / inputs / pills ============ */
+  .btn { font-size:13.5px; font-weight:700; padding:9px 18px; border-radius:var(--radius-m);
+    border:1px solid var(--border-strong); background:var(--surface-high); color:var(--text-strong); transition:.15s; }
+  .btn:hover:not(:disabled) { border-color:var(--text-faint); transform:translateY(-1px); }
+  .btn:disabled { opacity:.45; cursor:not-allowed; }
+  .btn-primary { background:linear-gradient(90deg, rgba(0,229,255,.18), rgba(167,139,250,.14));
+    border-color:rgba(0,229,255,.55); color:var(--primary);
+    box-shadow:0 0 18px rgba(0,229,255,.18); clip-path:polygon(8px 0,100% 0,100% calc(100% - 8px),calc(100% - 8px) 100%,0 100%,0 8px); }
+  .btn-primary:hover:not(:disabled) { box-shadow:0 0 28px rgba(0,229,255,.32); }
+  .btn-approve { background:linear-gradient(90deg, rgba(255,45,149,.20), rgba(255,45,149,.08));
+    border-color:rgba(255,45,149,.6); color:var(--secondary); box-shadow:0 0 20px rgba(255,45,149,.22);
+    clip-path:polygon(8px 0,100% 0,100% calc(100% - 8px),calc(100% - 8px) 100%,0 100%,0 8px); }
+  .btn-approve:hover:not(:disabled) { box-shadow:0 0 30px rgba(255,45,149,.38); }
+  .btn-ghost { background:transparent; border-color:var(--border); color:var(--text-muted); }
+  .btn-ghost:hover:not(:disabled) { color:var(--text-strong); border-color:var(--border-strong); }
+  .btn-sm { padding:6px 12px; font-size:12.5px; }
+  .full-width { width:100%; margin-top:12px; }
+  .input, select.input { width:100%; background:var(--bg-app); border:1px solid var(--border-strong);
+    border-radius:var(--radius-m); padding:10px 13px; color:var(--text-strong); outline:none; transition:.15s; }
+  .input:focus { border-color:rgba(0,229,255,.55); box-shadow:0 0 0 3px rgba(0,229,255,.12), 0 0 16px rgba(0,229,255,.12); }
+  .input[aria-invalid="true"] { border-color:var(--danger); }
+  .pill { display:inline-flex; align-items:center; gap:6px; font-size:11.5px; font-weight:700;
+    letter-spacing:.03em; padding:3px 10px; border-radius:20px; border:1px solid; white-space:nowrap; }
+  .pill::before { content:""; width:6px; height:6px; border-radius:50%; background:currentColor; box-shadow:0 0 7px currentColor; }
+  .pill.running { color:var(--info); border-color:rgba(96,165,250,.4); background:rgba(96,165,250,.09); }
+  .pill.needs { color:var(--warning); border-color:rgba(250,204,21,.4); background:rgba(250,204,21,.09); }
+  .pill.approval { color:var(--secondary); border-color:rgba(255,45,149,.4); background:var(--secondary-glow); }
+  .pill.ordered, .pill.added, .pill.cooked { color:var(--success); border-color:rgba(52,240,164,.4); background:rgba(52,240,164,.08); }
+  .pill.failed, .pill.oos, .pill.removed { color:var(--danger); border-color:rgba(255,71,87,.4); background:rgba(255,71,87,.08); }
+  .pill.planned { color:var(--primary); border-color:rgba(0,229,255,.35); background:var(--primary-glow); }
+  .pill.paused { color:var(--text-muted); border-color:var(--border-strong); background:var(--surface-high); }
+
+  .card { background:linear-gradient(180deg, rgba(255,255,255,.018), transparent), var(--surface);
+    border:1px solid var(--border); border-radius:var(--radius-l); padding:18px 20px; }
+  .card.hoverable { cursor:pointer; transition:.15s; }
+  .card.hoverable:hover { border-color:rgba(0,229,255,.45); box-shadow:0 10px 28px rgba(0,0,0,.4), 0 0 20px rgba(0,229,255,.06); transform:translateY(-1px); }
+
+  /* ============ Dashboard ============ */
+  .stat-row { display:grid; grid-template-columns:repeat(4,1fr); gap:14px; margin-bottom:6px; }
+  .stat { position:relative; overflow:hidden; }
+  .stat::before { content:""; position:absolute; top:0; left:0; right:0; height:2px; }
+  .stat.cyan::before { background:var(--primary); box-shadow:0 0 12px var(--primary); }
+  .stat.magenta::before { background:var(--secondary); box-shadow:0 0 12px var(--secondary); }
+  .stat.violet::before { background:var(--accent); box-shadow:0 0 12px var(--accent); }
+  .stat.green::before { background:var(--success); box-shadow:0 0 12px var(--success); }
+  .stat .label { font-size:11.5px; color:var(--text-muted); text-transform:uppercase; letter-spacing:.1em; }
+  .stat .value { font-size:27px; font-weight:800; color:var(--text-strong); margin-top:6px; font-variant-numeric:tabular-nums; }
+  .stat .delta { font-size:12px; margin-top:3px; color:var(--text-faint); }
+  .run-row { display:flex; align-items:center; gap:16px; padding:11px 0; border-bottom:1px solid var(--border); }
+  .run-row:last-child { border-bottom:none; }
+  .run-row .title { color:var(--text-strong); font-weight:600; flex:1; min-width:0; }
+  .run-row .meta { color:var(--text-faint); font-size:12.5px; white-space:nowrap; }
+  .mode-chip { font-size:11px; font-family:var(--mono); color:var(--accent); background:var(--accent-glow);
+    border:1px solid rgba(167,139,250,.35); padding:2px 8px; border-radius:var(--radius-s); }
+  .run-row .open { color:var(--text-muted); background:none; border:none; padding:4px 8px; border-radius:var(--radius-s); }
+  .run-row .open:hover { color:var(--primary); background:var(--primary-glow); }
+  .dash-grid { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+
+  /* ============ Week ============ */
+  .week-grid { display:grid; grid-template-columns:repeat(7, 1fr); gap:12px; }
+  .day-card { display:flex; flex-direction:column; gap:10px; min-height:210px; }
+  .day-card.today { border-color:rgba(0,229,255,.55); box-shadow:0 0 22px rgba(0,229,255,.10); }
+  .day-card .dow { font-size:11px; font-weight:800; text-transform:uppercase; letter-spacing:.12em; color:var(--primary); }
+  .day-card .date { font-family:var(--mono); font-size:12px; color:var(--text-faint); margin-top:2px; }
+  .day-card h3 { color:var(--text-strong); font-size:14.5px; line-height:1.35; }
+  .day-card .meta { font-size:12.5px; color:var(--text-muted); line-height:1.55; }
+  .day-card .spacer { flex:1; }
+  .day-card.cooked { border-color:rgba(52,240,164,.5); }
+  .cooked-editor { border:1px dashed rgba(0,229,255,.4); border-radius:var(--radius-m); padding:10px;
+    background:rgba(0,229,255,.05); display:none; }
+  .cooked-editor.open { display:block; }
+  .stepper { display:flex; align-items:center; gap:10px; justify-content:center; margin:8px 0; }
+  .stepper button { width:30px; height:30px; border-radius:var(--radius-s); border:1px solid var(--border-strong);
+    background:var(--surface-high); color:var(--text-strong); }
+  .stepper button:hover { color:var(--primary); border-color:rgba(0,229,255,.5); }
+  .empty-day { color:var(--text-faint); font-size:13px; line-height:1.55; }
+
+  /* ============ Runs / timeline ============ */
+  .run-switcher { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:18px; }
+  .run-switcher button { padding:7px 13px; border-radius:20px; border:1px solid var(--border);
+    background:var(--surface); color:var(--text-muted); font-size:12.5px; font-weight:600; }
+  .run-switcher button.active { color:var(--primary); border-color:rgba(0,229,255,.5); background:var(--primary-glow);
+    box-shadow:0 0 14px rgba(0,229,255,.12); }
+  .run-switcher button:disabled { opacity:.45; cursor:not-allowed; }
+  .timeline { position:relative; margin-top:18px; padding-left:28px; }
+  .timeline::before { content:""; position:absolute; left:8px; top:8px; bottom:8px; width:2px;
+    background:linear-gradient(var(--primary), var(--secondary), var(--accent)); opacity:.7;
+    box-shadow:0 0 10px rgba(0,229,255,.3); }
+  .step { position:relative; margin-bottom:13px; }
+  .step .node { position:absolute; left:-28px; top:15px; width:13px; height:13px; border-radius:50%;
+    border:2px solid var(--border-strong); background:var(--bg-window); }
+  .step.thought .node { border-color:var(--accent); box-shadow:0 0 10px rgba(167,139,250,.6); }
+  .step.action .node { border-color:var(--primary); box-shadow:0 0 10px rgba(0,229,255,.6); }
+  .step.observation .node { border-color:var(--info); box-shadow:0 0 10px rgba(96,165,250,.6); }
+  .step.human .node { border-color:var(--warning); box-shadow:0 0 10px rgba(250,204,21,.6); }
+  .step.reflection .node { border-color:var(--success); box-shadow:0 0 10px rgba(52,240,164,.6); }
+  .step-card { background:var(--surface); border:1px solid var(--border); border-radius:var(--radius-m); padding:12px 16px; }
+  .step.thought .step-card { box-shadow:inset 3px 0 0 var(--accent); }
+  .step.action .step-card { box-shadow:inset 3px 0 0 var(--primary); }
+  .step.observation .step-card { box-shadow:inset 3px 0 0 var(--info); }
+  .step.human .step-card { box-shadow:inset 3px 0 0 var(--warning); border-color:rgba(250,204,21,.35); }
+  .step.reflection .step-card { box-shadow:inset 3px 0 0 var(--success); }
+  .step-head { display:flex; align-items:center; gap:10px; margin-bottom:6px; }
+  .step-kind { font-size:11px; font-family:var(--mono); text-transform:uppercase; letter-spacing:.08em;
+    padding:2px 8px; border-radius:var(--radius-s); border:1px solid var(--border); color:var(--text-muted); }
+  .step.thought .step-kind { color:var(--accent); border-color:rgba(167,139,250,.35); }
+  .step.action .step-kind { color:var(--primary); border-color:rgba(0,229,255,.35); }
+  .step.observation .step-kind { color:var(--info); border-color:rgba(96,165,250,.35); }
+  .step.human .step-kind { color:var(--warning); border-color:rgba(250,204,21,.35); }
+  .step.reflection .step-kind { color:var(--success); border-color:rgba(52,240,164,.35); }
+  .step-seq { font-size:11.5px; color:var(--text-faint); font-family:var(--mono); }
+  .step-body { font-size:13.5px; line-height:1.6; }
+  .step-body code { font-family:var(--mono); font-size:12px; color:var(--primary-dim);
+    background:var(--primary-glow); padding:1px 6px; border-radius:4px; }
+  .ask-card { margin-top:22px; border:1px solid rgba(250,204,21,.45); border-radius:var(--radius-l); padding:18px 20px;
+    background:linear-gradient(180deg, rgba(250,204,21,.07), transparent 45%), var(--surface);
+    box-shadow:0 0 34px rgba(250,204,21,.08); }
+  .ask-card h3 { color:var(--warning); font-size:14px; margin-bottom:7px; }
+  .ask-card p { margin-bottom:12px; line-height:1.6; }
+  .ask-card.resolved { border-color:rgba(52,240,164,.4); box-shadow:none; }
+  .ask-card.resolved h3 { color:var(--success); }
+  .chips { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px; }
+  .chip { padding:6px 12px; border-radius:20px; border:1px solid rgba(250,204,21,.4); background:transparent;
+    color:var(--warning); font-size:12.5px; }
+  .chip:hover { background:rgba(250,204,21,.1); }
+  .ask-row { display:flex; gap:10px; }
+  .blocked-note { margin-top:12px; font-size:12px; color:var(--text-muted); }
+  .blocked-note b { color:var(--warning); }
+
+  /* ============ Cart ============ */
+  .cart-layout { display:grid; grid-template-columns:1fr 300px; gap:20px; align-items:start; }
+  table { width:100%; border-collapse:collapse; }
+  th { text-align:left; font-size:11.5px; text-transform:uppercase; letter-spacing:.08em; color:var(--text-faint);
+    padding:9px 12px; border-bottom:1px solid var(--border); }
+  td { padding:13px 12px; border-bottom:1px solid var(--border); font-size:13.5px; }
+  tr:last-child td { border-bottom:none; }
+  tr.removed-row { opacity:.45; }
+  td.name { color:var(--text-strong); font-weight:600; }
+  td .sub { display:block; font-size:11.5px; color:var(--text-faint); margin-top:2px; font-weight:400; }
+  td.price, td.qty { font-variant-numeric:tabular-nums; }
+  .qty-controls { display:inline-flex; align-items:center; gap:8px; }
+  .qty-btn { width:27px; height:27px; border-radius:var(--radius-s); border:1px solid var(--border-strong);
+    background:var(--surface-high); color:var(--text-muted); }
+  .qty-btn:hover:not(:disabled) { color:var(--primary); border-color:rgba(0,229,255,.45); }
+  .qty-btn:disabled { opacity:.4; cursor:not-allowed; }
+  .summary .row { display:flex; justify-content:space-between; padding:8px 0; }
+  .summary .row.total { border-top:1px solid var(--border); margin-top:8px; padding-top:14px;
+    font-size:16px; font-weight:800; color:var(--text-strong); }
+  .summary .hint { margin-top:14px; font-size:12px; color:var(--text-faint); line-height:1.55;
+    padding:11px 12px; border:1px dashed var(--border-strong); border-radius:var(--radius-m); }
+  .banner { border-radius:var(--radius-l); padding:15px 18px; margin-bottom:16px; font-size:13.5px; line-height:1.6; }
+  .banner.approved { border:1px solid rgba(52,240,164,.45); background:rgba(52,240,164,.06); }
+  .banner.ordered { border:1px solid rgba(0,229,255,.45); background:var(--primary-glow); }
+  .banner b { color:var(--text-strong); }
+
+  /* ============ Inventory / Recipes / Settings ============ */
+  .inv-grid, .recipe-grid { display:grid; grid-template-columns:repeat(3, 1fr); gap:14px; }
+  .inv-item { display:flex; flex-direction:column; gap:8px; }
+  .inv-item .name { color:var(--text-strong); font-weight:700; }
+  .inv-item .qty { font-family:var(--mono); font-size:13px; color:var(--text-muted); }
+  .inv-item .updated { font-size:11.5px; color:var(--text-faint); }
+  .inv-actions { display:flex; gap:8px; margin-top:6px; align-items:center; }
+  .recipe-card .top { display:flex; justify-content:space-between; align-items:flex-start; gap:10px; margin-bottom:10px; }
+  .recipe-card h3 { color:var(--text-strong); font-size:15px; line-height:1.35; }
+  .fav { background:none; border:none; font-size:17px; color:var(--text-faint); padding:2px; }
+  .fav.on { color:var(--secondary); text-shadow:0 0 9px rgba(255,45,149,.7); }
+  .src { font-size:11px; font-family:var(--mono); padding:2px 8px; border-radius:var(--radius-s);
+    border:1px solid var(--border); color:var(--text-faint); }
+  .src.generated { color:var(--accent); border-color:rgba(167,139,250,.35); background:var(--accent-glow); }
+  .recipe-card .ings { font-size:12.5px; color:var(--text-muted); line-height:1.65; margin-top:9px; }
+  .recipe-card .foot { margin-top:14px; display:flex; gap:8px; flex-wrap:wrap; }
+  .settings-grid { display:grid; grid-template-columns:1fr 1fr; gap:14px; align-items:start; }
+  .field { margin-bottom:16px; } .field:last-child { margin-bottom:0; }
+  .field label { display:block; font-size:12px; font-weight:700; color:var(--text-muted);
+    text-transform:uppercase; letter-spacing:.06em; margin-bottom:7px; }
+  .tag-list { display:flex; flex-wrap:wrap; gap:8px; }
+  .tag { font-size:12.5px; padding:5px 12px; border-radius:20px; border:1px solid rgba(255,71,87,.4);
+    color:var(--danger); background:rgba(255,71,87,.07); }
+  .tag.pref { border-color:rgba(96,165,250,.4); color:var(--info); background:rgba(96,165,250,.07); }
+  .keychain-note { display:flex; gap:10px; font-size:12.5px; color:var(--text-muted); line-height:1.55;
+    background:rgba(52,240,164,.05); border:1px solid rgba(52,240,164,.22); border-radius:var(--radius-m); padding:12px 14px; }
+  .keychain-note b { color:var(--success); }
+  .qr { width:132px; height:132px; flex:0 0 132px; border:1px solid var(--border-strong); border-radius:var(--radius-m);
+    background:
+      repeating-conic-gradient(var(--text-strong) 0% 25%, var(--bg-app) 0% 50%) 0 0/18px 18px,
+      var(--bg-app); box-shadow:0 0 18px rgba(0,229,255,.15); }
+  .seg { display:inline-flex; border:1px solid var(--border-strong); border-radius:var(--radius-m); overflow:hidden; }
+  .seg button { padding:8px 18px; background:transparent; border:none; color:var(--text-muted); font-weight:700; }
+  .seg button.active { background:var(--primary-glow); color:var(--primary); box-shadow:inset 0 0 12px rgba(0,229,255,.1); }
+
+  /* ============ Modals / toast ============ */
+  .overlay { position:fixed; inset:0; z-index:80; background:rgba(4,6,10,.72); backdrop-filter:blur(3px);
+    display:none; align-items:center; justify-content:center; }
+  .overlay.open { display:flex; }
+  .modal { width:min(560px, calc(100vw - 48px)); max-height:calc(100dvh - 48px); overflow-y:auto;
+    background:linear-gradient(180deg, #111623, var(--surface)); border:1px solid rgba(0,229,255,.4);
+    border-radius:var(--radius-l); padding:24px; box-shadow:0 30px 80px rgba(0,0,0,.7), 0 0 40px rgba(0,229,255,.12); }
+  .modal h2 { color:var(--text-strong); font-size:19px; margin-bottom:6px; text-shadow:0 0 20px rgba(0,229,255,.3); }
+  .modal .sub { color:var(--text-muted); font-size:13px; margin-bottom:18px; line-height:1.55; }
+  .modal .actions { display:flex; justify-content:flex-end; gap:10px; margin-top:20px; }
+  .mode-cards { display:grid; gap:10px; }
+  .mode-card { display:flex; gap:12px; align-items:flex-start; text-align:left; padding:13px 14px;
+    border:1px solid var(--border); border-radius:var(--radius-m); background:var(--bg-app); color:var(--text); }
+  .mode-card b { display:block; color:var(--text-strong); }
+  .mode-card span { font-size:12.5px; color:var(--text-muted); line-height:1.5; display:block; margin-top:2px; }
+  .mode-card.active { border-color:rgba(0,229,255,.55); background:var(--primary-glow);
+    box-shadow:0 0 16px rgba(0,229,255,.1); }
+  .mode-card input { margin-top:3px; accent-color:var(--primary); }
+  #toast { position:fixed; right:22px; bottom:22px; z-index:90; display:flex; flex-direction:column; gap:8px; }
+  .toast-item { background:var(--surface-high); border:1px solid rgba(0,229,255,.45); border-left:3px solid var(--primary);
+    color:var(--text-strong); padding:11px 15px; border-radius:var(--radius-m); font-size:13px;
+    box-shadow:0 10px 30px rgba(0,0,0,.5), 0 0 16px rgba(0,229,255,.12); }
+  ::-webkit-scrollbar { width:10px; }
+  ::-webkit-scrollbar-thumb { background:var(--border-strong); border-radius:5px; border:2px solid var(--bg-window); }
+  ::-webkit-scrollbar-track { background:transparent; }
+
+  /* ============ Responsive (desktop app, min 1024×640) ============ */
+  @media (max-width:1180px) {
+    .sidebar { width:76px; flex-basis:76px; padding:14px 10px; }
+    .sidebar .nav-label, .sidebar .badge-count, .sidebar-footer .who { display:none; }
+    .nav-item { justify-content:center; padding:12px 0; }
+    .sidebar-footer { justify-content:center; padding:10px 0; }
+    .week-grid { grid-template-columns:repeat(4, 1fr); }
+  }
+  @media (max-width:900px) {
+    .main { padding:22px 18px 36px; }
+    .stat-row, .inv-grid, .recipe-grid, .settings-grid, .dash-grid { grid-template-columns:repeat(2, 1fr); }
+    .cart-layout { grid-template-columns:1fr; }
+    .week-grid { grid-template-columns:repeat(2, 1fr); }
+    .page-head { flex-direction:column; align-items:flex-start; }
+  }
+</style>
+</head>
+<body>
+
+<div class="window" id="window">
+  <!-- ===== Title bar: Tauri drag region, Windows-style controls ===== -->
+  <div class="titlebar" data-tauri-drag-region>
+    <div class="brand" data-tauri-drag-region><i></i>Meal<em>Planner</em></div>
+    <div class="titlebar-spacer" data-tauri-drag-region></div>
+    <span class="pill needs" id="titleStatus" data-tauri-drag-region="false">● Run · needs input</span>
+    <div class="window-controls" data-tauri-drag-region="false">
+      <button class="win-btn" id="btnMin" aria-label="Minimize" title="Minimize" data-tauri-drag-region="false">–</button>
+      <button class="win-btn" id="btnMax" aria-label="Maximize" title="Maximize" data-tauri-drag-region="false">▢</button>
+      <button class="win-btn close" id="btnClose" aria-label="Close" title="Close" data-tauri-drag-region="false">✕</button>
+    </div>
+  </div>
+
+  <div class="body">
+    <!-- ===== Sidebar ===== -->
+    <nav class="sidebar" aria-label="Primary">
+      <button class="nav-item active" data-view="dashboard"><svg width="17" height="17" viewBox="0 0 16 16" fill="none"><rect x="1" y="1" width="6" height="6" rx="1.5" stroke="currentColor" stroke-width="1.5"/><rect x="9" y="1" width="6" height="6" rx="1.5" stroke="currentColor" stroke-width="1.5"/><rect x="1" y="9" width="6" height="6" rx="1.5" stroke="currentColor" stroke-width="1.5"/><rect x="9" y="9" width="6" height="6" rx="1.5" stroke="currentColor" stroke-width="1.5"/></svg><span class="nav-label" data-i18n="nav_dashboard">Dashboard</span></button>
+      <button class="nav-item" data-view="week"><svg width="17" height="17" viewBox="0 0 16 16" fill="none"><rect x="1" y="1" width="14" height="13" rx="1.5" stroke="currentColor" stroke-width="1.5"/><path d="M1 6h14M5 1v3M11 1v3M4 9h2M8 9h2M12 9h1" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg><span class="nav-label" data-i18n="nav_week">Week</span></button>
+      <button class="nav-item" data-view="runs"><svg width="17" height="17" viewBox="0 0 16 16" fill="none"><path d="M2 4h12M2 8h8M2 12h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg><span class="nav-label" data-i18n="nav_runs">Planning runs</span><span class="badge-count">3</span></button>
+      <button class="nav-item" data-view="cart"><svg width="17" height="17" viewBox="0 0 16 16" fill="none"><path d="M1 1h2.2l1.6 8.5a1.5 1.5 0 0 0 1.5 1.2h5.6a1.5 1.5 0 0 0 1.5-1.2L14.5 4H4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="6" cy="13.5" r="1.2" fill="currentColor"/><circle cx="11.5" cy="13.5" r="1.2" fill="currentColor"/></svg><span class="nav-label" data-i18n="nav_cart">Cart</span><span class="badge-count">5</span></button>
+      <button class="nav-item" data-view="inventory"><svg width="17" height="17" viewBox="0 0 16 16" fill="none"><path d="M2 5.5 8 2l6 3.5v5L8 14l-6-3.5v-5Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M2 5.5 8 9l6-3.5M8 9v5" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg><span class="nav-label" data-i18n="nav_inventory">Inventory</span></button>
+      <button class="nav-item" data-view="recipes"><svg width="17" height="17" viewBox="0 0 16 16" fill="none"><path d="M3 2h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1Z" stroke="currentColor" stroke-width="1.5"/><path d="M5.5 5.5h5M5.5 8h5M5.5 10.5h3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg><span class="nav-label" data-i18n="nav_recipes">Recipes</span></button>
+      <button class="nav-item" data-view="settings"><svg width="17" height="17" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="2.2" stroke="currentColor" stroke-width="1.5"/><path d="M8 1.5v2M8 12.5v2M14.5 8h-2M3.5 8h-2M12.6 3.4l-1.4 1.4M4.8 11.2l-1.4 1.4M12.6 12.6l-1.4-1.4M4.8 4.8 3.4 3.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg><span class="nav-label" data-i18n="nav_settings">Settings</span></button>
+      <div class="sidebar-footer">
+        <div class="avatar">HL</div>
+        <div class="who"><b>Heth</b><span id="footerStore">ICA Nära Kungsholmen</span></div>
+      </div>
+    </nav>
+
+    <!-- ===== Main ===== -->
+    <main class="main">
+
+      <!-- ========== DASHBOARD ========== -->
+      <section class="view active" id="view-dashboard">
+        <div class="page-head">
+          <div>
+            <h1><span data-i18n="greeting">Good morning</span>, Heth</h1>
+            <div class="sub" data-i18n="dash_sub">Thursday · 1 run needs your input · 7 portions planned this week</div>
+          </div>
+          <button class="btn btn-primary" data-open-run-modal>▶&nbsp; <span data-i18n="start_run">Start new run</span></button>
+        </div>
+
+        <div class="stat-row">
+          <div class="card stat cyan"><div class="label" data-i18n="stat_meals">Planned meals</div><div class="value">7</div><div class="delta" data-i18n="stat_meals_delta">this week</div></div>
+          <div class="card stat violet"><div class="label" data-i18n="stat_runs">Active run</div><div class="value">1</div><div class="delta" data-i18n="stat_runs_delta">paused on ask_user</div></div>
+          <div class="card stat magenta"><div class="label" data-i18n="stat_cart">Cart total</div><div class="value">204.40 <span style="font-size:15px;color:var(--text-muted)">kr</span></div><div class="delta" data-i18n="stat_cart_delta">5 lines · awaiting approval</div></div>
+          <div class="card stat green"><div class="label" data-i18n="stat_recipes">Recipes</div><div class="value">14</div><div class="delta">6 favorites</div></div>
+        </div>
+
+        <div class="dash-grid" style="margin-top:22px">
+          <div class="card">
+            <div class="section-title" style="margin-top:0" data-i18n="today_meal">Today's meal</div>
+            <h3 style="color:var(--text-strong);font-size:16px">Kycklinggryta med curry</h3>
+            <p style="margin:8px 0 14px;line-height:1.6">Chicken, coconut milk and rice — 2 portions. Rice is in inventory; the rest is in the cart.</p>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button class="btn btn-sm" data-view="week" data-i18n="open_week">Open week →</button>
+              <button class="btn btn-sm btn-ghost" data-view="recipes" data-i18n="view_recipe">View recipe</button>
+            </div>
+          </div>
+          <div class="card">
+            <div class="section-title" style="margin-top:0" data-i18n="needs_attention">Needs attention</div>
+            <p style="line-height:2">⚠ Garlic — <b style="color:var(--text-strong)">0 pcs</b> in inventory<br>⚠ Broccoli — out of stock at ICA<br>⚠ 1 run waiting on your answer</p>
+            <button class="btn btn-sm btn-primary" data-view="runs" data-i18n="answer_run">Answer the run →</button>
+          </div>
+        </div>
+
+        <div class="section-title" data-i18n="recent_runs">Recent runs</div>
+        <div class="card" style="padding:6px 18px">
+          <div class="run-row"><span class="mode-chip">liked</span><span class="title">Plan my week — liked recipes</span><span class="pill needs">needs_input</span><span class="meta">12:02</span><button class="open" data-view="runs">Open →</button></div>
+          <div class="run-row"><span class="mode-chip">inventory</span><span class="title">Use up what's in stock</span><span class="pill approval">awaiting_approval</span><span class="meta">Mon 22 Dec</span><button class="open" data-view="cart" data-i18n="review_cart">Review cart →</button></div>
+          <div class="run-row"><span class="mode-chip">new</span><span class="title">Weeknight ideas for two</span><span class="pill ordered">ordered</span><span class="meta">Thu 18 Dec</span><button class="open" data-view="runs">View →</button></div>
+        </div>
+      </section>
+
+      <!-- ========== WEEK / PLANNED MEALS ========== -->
+      <section class="view" id="view-week">
+        <div class="page-head">
+          <div>
+            <h1 data-i18n="week_title">This week's plan</h1>
+            <div class="sub" data-i18n="week_sub">Planned meals from the latest run · mark a meal cooked to deduct ingredients from inventory</div>
+          </div>
+          <button class="btn btn-primary" data-open-run-modal>▶&nbsp; <span data-i18n="start_run">Start new run</span></button>
+        </div>
+        <div class="week-grid" id="weekGrid"><!-- filled by JS --></div>
+        <p style="margin-top:16px;font-size:12.5px;color:var(--text-faint)" data-i18n="week_note">Marking cooked deducts recipe quantity × portions ÷ servings from inventory, converted to base units (g / ml / pcs). Quantities never go below zero.</p>
+      </section>
+
+      <!-- ========== RUNS ========== -->
+      <section class="view" id="view-runs">
+        <button class="back-link" data-view="dashboard">← <span data-i18n="back_dash">Back to dashboard</span></button>
+        <div class="page-head" style="margin-bottom:14px">
+          <div>
+            <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
+              <h1 id="runTitle">Plan my week — liked recipes</h1>
+              <span class="pill needs" id="runPill">needs_input</span>
+            </div>
+            <div class="sub" id="runMeta">mode <code style="font-family:var(--mono);color:var(--accent)">liked</code> · 7 portions · started 12:02</div>
+          </div>
+          <button class="btn btn-ghost" id="btnCancelRun" data-i18n="cancel_run">Cancel run</button>
+        </div>
+
+        <div class="run-switcher" id="runSwitcher">
+          <button class="active" data-run="needs_input">liked · needs_input</button>
+          <button class="active" data-run="awaiting_approval" id="switchApproval">inventory · awaiting_approval</button>
+          <button data-run="ordered">new · ordered</button>
+        </div>
+
+        <!-- needs_input: full simplified timeline + blocking ask_user -->
+        <div data-run-detail="needs_input">
+          <div class="timeline">
+            <div class="step plan"><span class="node"></span><div class="step-card">
+              <div class="step-head"><span class="step-kind">plan</span><span class="step-seq">#1</span></div>
+              <div class="step-body">Split into steps: check inventory → pick recipes from favorites → validate allergies → search ICA products → build cart → reflect.</div>
+            </div></div>
+            <div class="step thought"><span class="node"></span><div class="step-card">
+              <div class="step-head"><span class="step-kind">thought</span><span class="step-seq">#2</span></div>
+              <div class="step-body">You liked <b>Kycklinggryta med curry</b> last week and have rice and coconut milk in inventory. Two portions can reuse those.</div>
+            </div></div>
+            <div class="step action"><span class="node"></span><div class="step-card">
+              <div class="step-head"><span class="step-kind">action</span><span class="step-seq">#3</span></div>
+              <div class="step-body">Called <code>ica.search("kycklingfilé")</code> — 4 matches at your store.</div>
+            </div></div>
+            <div class="step observation"><span class="node"></span><div class="step-card">
+              <div class="step-head"><span class="step-kind">observation</span><span class="step-seq">#4</span></div>
+              <div class="step-body">ICA Kycklingfilé 500&nbsp;g — 64.50&nbsp;kr, in stock. Cheapest per kg and matches the product remembered from the previous run.</div>
+            </div></div>
+            <div class="step reflection"><span class="node"></span><div class="step-card">
+              <div class="step-head"><span class="step-kind">reflection</span><span class="step-seq">#5</span></div>
+              <div class="step-body">Allergy validation passed for all 5 candidate recipes — checked in code against your profile, not by the model.</div>
+            </div></div>
+            <div class="step human"><span class="node"></span><div class="step-card">
+              <div class="step-head"><span class="step-kind">ask_user</span><span class="step-seq">#6</span></div>
+              <div class="step-body">Paused — waiting for your answer below.</div>
+            </div></div>
+            <div id="resumeSteps"></div>
+          </div>
+
+          <div class="ask-card" id="askCard">
+            <h3>⏸&nbsp; <span data-i18n="ask_title">The assistant needs your input</span></h3>
+            <p id="askQuestion">“You're out of <b>garlic</b> and I couldn't find a substitute you'd like. Should I skip recipes that need fresh garlic, or add it to the cart anyway?”</p>
+            <div class="chips">
+              <button class="chip" data-answer="Skip recipes that need fresh garlic.">Skip garlic recipes</button>
+              <button class="chip" data-answer="Add fresh garlic to the cart anyway.">Add garlic anyway</button>
+              <button class="chip" data-answer="Use garlic powder instead of fresh garlic.">Use garlic powder</button>
+            </div>
+            <div class="ask-row">
+              <input class="input" id="askInput" type="text" aria-label="Your answer" data-i18n-ph="ask_placeholder" placeholder="Type your answer…">
+              <button class="btn btn-primary" id="btnAnswer" data-i18n="answer_resume">Answer &amp; resume</button>
+            </div>
+            <p class="blocked-note"><b>Flow blocked.</b> <span data-i18n="blocked_note">The run is saved as needs_input and cannot continue — including the cart — until you answer. Cancel is disabled while paused.</span></p>
+          </div>
+        </div>
+
+        <!-- awaiting_approval -->
+        <div data-run-detail="awaiting_approval" hidden>
+          <div class="timeline">
+            <div class="step plan"><span class="node"></span><div class="step-card"><div class="step-head"><span class="step-kind">plan</span><span class="step-seq">#1</span></div><div class="step-body">Use inventory first, then fill the gaps from ICA.</div></div></div>
+            <div class="step reflection"><span class="node"></span><div class="step-card"><div class="step-head"><span class="step-kind">reflection</span><span class="step-seq">#9</span></div><div class="step-body">Reflection passed: every planned recipe is cookable with inventory + cart. Cart is ready for your approval.</div></div></div>
+          </div>
+          <p style="margin-top:18px;line-height:1.6">This run finished the loop and is waiting for approval. Review the cart, then approve — or ask for changes to send it back to <code style="font-family:var(--mono);color:var(--primary-dim)">running</code>.</p>
+          <button class="btn btn-approve" style="margin-top:14px" data-view="cart" data-i18n="review_cart">Review cart →</button>
+        </div>
+
+        <!-- ordered -->
+        <div data-run-detail="ordered" hidden>
+          <div class="timeline">
+            <div class="step reflection"><span class="node"></span><div class="step-card"><div class="step-head"><span class="step-kind">reflection</span><span class="step-seq">#11</span></div><div class="step-body">Approved by you, then confirmed as ordered on ICA's website. Cart lines were added to inventory.</div></div></div>
+          </div>
+          <p style="margin-top:18px;color:var(--text-muted)">Checkout and payment always happen on ICA's own website — this app never pays.</p>
+        </div>
+      </section>
+
+      <!-- ========== CART ========== -->
+      <section class="view" id="view-cart">
+        <div class="page-head">
+          <div>
+            <h1 data-i18n="cart_title">Cart review</h1>
+            <div class="sub">Run “Use up what's in stock” · <span id="cartStateLabel">awaiting your approval</span></div>
+          </div>
+          <span class="pill approval" id="cartPill">awaiting_approval</span>
+        </div>
+
+        <div class="banner approved" id="approvedBanner" hidden>
+          <b>Approved.</b> The cart was sent to ICA. Go to ICA's website to check out and pay — then come back and confirm the order so inventory is updated.
+          <div><button class="btn btn-primary" id="btnConfirmOrdered" style="margin-top:12px">Confirm ordered on ICA</button></div>
+        </div>
+        <div class="banner ordered" id="orderedBanner" hidden>
+          <b>Ordered.</b> Cart lines were added to inventory in base units (g / ml / pcs). You can now cook from the week plan.
+        </div>
+
+        <div class="cart-layout">
+          <div class="card" style="padding:6px 8px">
+            <table>
+              <thead><tr><th data-i18n="col_product">Product</th><th data-i18n="col_status">Status</th><th>Qty</th><th style="text-align:right">Price</th><th></th></tr></thead>
+              <tbody id="cartBody"><!-- filled by JS --></tbody>
+            </table>
+          </div>
+          <div class="card summary">
+            <div class="row"><span data-i18n="sum_lines">Lines</span><span id="sumLines">5</span></div>
+            <div class="row"><span data-i18n="sum_units">Units</span><span id="sumUnits">5</span></div>
+            <div class="row"><span data-i18n="sum_oos">Out of stock</span><span id="sumOos" style="color:var(--danger)">1</span></div>
+            <div class="row total"><span data-i18n="sum_total">Total</span><span id="sumTotal">204.40 kr</span></div>
+            <div id="approvalActions">
+              <button class="btn btn-approve full-width" id="btnApprove" data-i18n="approve">Approve &amp; send to ICA</button>
+              <button class="btn btn-ghost full-width" id="btnAskChanges" data-i18n="ask_changes">Ask for changes</button>
+            </div>
+            <div class="hint" data-i18n="cart_hint">Checkout and payment always happen on ICA's own website. This app never pays for you. Quantities are relative (+1 / −1) when sent to ICA.</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ========== INVENTORY ========== -->
+      <section class="view" id="view-inventory">
+        <div class="page-head">
+          <div>
+            <h1 data-i18n="inv_title">Inventory</h1>
+            <div class="sub" data-i18n="inv_sub">Updated when orders are confirmed and meals are cooked · editable anytime · quantities in base units</div>
+          </div>
+          <button class="btn" id="btnToggleAddInv" data-i18n="add_item">+ Add item</button>
+        </div>
+        <div class="card" id="addInvForm" hidden style="margin-bottom:14px;display:none">
+          <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:end">
+            <div style="flex:1;min-width:180px"><label for="newInvName" style="display:block;font-size:12px;color:var(--text-muted);margin-bottom:6px">Ingredient</label><input class="input" id="newInvName" placeholder="e.g. Potatoes"></div>
+            <div style="width:120px"><label for="newInvUnit" style="display:block;font-size:12px;color:var(--text-muted);margin-bottom:6px">Unit</label>
+              <select class="input" id="newInvUnit"><option>g</option><option>ml</option><option>pcs</option></select></div>
+            <div style="width:120px"><label for="newInvQty" style="display:block;font-size:12px;color:var(--text-muted);margin-bottom:6px">Quantity</label><input class="input" id="newInvQty" type="number" min="0" value="500"></div>
+            <button class="btn btn-primary" id="btnAddInv">Add</button>
+          </div>
+        </div>
+        <div class="inv-grid" id="invGrid"><!-- filled by JS --></div>
+      </section>
+
+      <!-- ========== RECIPES ========== -->
+      <section class="view" id="view-recipes">
+        <div class="page-head">
+          <div>
+            <h1 data-i18n="recipes_title">Recipe bank</h1>
+            <div class="sub" data-i18n="recipes_sub">14 recipes · 6 favorites · validated against your allergies · mark cooked from the Week view</div>
+          </div>
+          <div style="display:flex;gap:10px">
+            <button class="btn btn-ghost" data-i18n="search">⌕ Search</button>
+            <button class="btn btn-primary" data-i18n="add_recipe">+ Add recipe</button>
+          </div>
+        </div>
+        <div class="recipe-grid" id="recipeGrid"><!-- filled by JS --></div>
+      </section>
+
+      <!-- ========== SETTINGS ========== -->
+      <section class="view" id="view-settings">
+        <div class="page-head">
+          <div>
+            <h1 data-i18n="settings_title">Settings</h1>
+            <div class="sub" data-i18n="settings_sub">Profile, store, ICA sign-in and assistant configuration</div>
+          </div>
+          <div class="seg" role="group" aria-label="Language">
+            <button id="langEn" class="active">ENG</button><button id="langSv">SWE</button>
+          </div>
+        </div>
+
+        <div class="settings-grid">
+          <div class="card">
+            <div class="field"><label data-i18n="f_profile" for="profileName">Profile name</label><input class="input" id="profileName" value="Heth"></div>
+            <div class="field"><label data-i18n="f_portions" for="portionsInput">Portions per week</label>
+              <input class="input" id="portionsInput" type="number" min="1" max="30" value="7">
+              <p style="font-size:12px;color:var(--text-faint);margin-top:6px" data-i18n="f_portions_hint">Pre-fills the Start new run modal.</p></div>
+            <div class="field"><label data-i18n="f_store" for="storeSelect">ICA store</label>
+              <select class="input" id="storeSelect">
+                <option>ICA Nära Kungsholmen</option><option>ICA Supermarket Bromma</option>
+                <option>ICA Maxi Handen</option><option>ICA Nära Södermalm</option>
+              </select></div>
+            <div class="field"><label data-i18n="f_ica_session">ICA session</label>
+              <div id="sessionSignedIn">
+                <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+                  <span class="pill ordered">signed in</span>
+                  <span style="font-size:12.5px;color:var(--text-muted)">Session cookies in OS keychain</span>
+                </div>
+                <div style="display:flex;gap:8px;margin-top:12px">
+                  <button class="btn btn-sm btn-ghost" id="btnResignIn">Re-sign in (BankID)</button>
+                  <button class="btn btn-sm btn-ghost" id="btnSignOut">Sign out</button>
+                </div>
+              </div>
+              <div id="sessionSignedOut" hidden>
+                <div style="display:flex;gap:16px;flex-wrap:wrap">
+                  <div class="qr" role="img" aria-label="BankID QR code placeholder"></div>
+                  <div style="flex:1;min-width:200px">
+                    <p style="line-height:1.6;margin-bottom:12px"><b style="color:var(--text-strong)">Sign in with BankID</b><br><span style="font-size:12.5px;color:var(--text-muted)">Scan the QR code with the BankID app, or sign in on this device. Your password is never stored — only session cookies go to the OS keychain.</span></p>
+                    <button class="btn btn-primary btn-sm" id="btnBankidMock">Open BankID app</button>
+                  </div>
+                </div>
+                <div style="border-top:1px solid var(--border);margin-top:16px;padding-top:14px">
+                  <label style="font-size:12px;color:var(--text-muted);text-transform:uppercase;letter-spacing:.06em;display:block;margin-bottom:7px">Or: personal number + password</label>
+                  <input class="input" id="pnrInput" name="pnr" placeholder="YYYYMMDD-XXXX" aria-label="Personal number" style="margin-bottom:8px">
+                  <input class="input" id="pwInput" name="password" type="password" placeholder="Password (never stored)" aria-label="Password" style="margin-bottom:10px">
+                  <button class="btn btn-sm" id="btnPasswordMock" data-i18n="sign_in">Sign in</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="field"><label data-i18n="f_llm" for="llmProvider">LLM provider</label>
+              <select class="input" id="llmProvider">
+                <option value="anthropic">Anthropic</option>
+                <option value="openai">OpenAI-compatible</option>
+              </select></div>
+            <div class="field"><label data-i18n="f_model" for="llmModel">Model</label>
+              <select class="input" id="llmModel">
+                <option>claude-sonnet-4-5</option><option>claude-haiku-4-5</option>
+              </select></div>
+            <div class="field"><label data-i18n="f_apikey" for="apiKeyInput">API key</label>
+              <div style="display:flex;gap:8px">
+                <input class="input" id="apiKeyInput" type="password" placeholder="••••••••••••" autocomplete="off">
+                <button class="btn btn-primary" id="btnSaveKey">Save</button>
+              </div>
+              <p id="keySaved" style="font-size:12.5px;color:var(--success);margin-top:8px" hidden>✓ Stored in OS keychain — not in the database, logs or code.</p>
+            </div>
+            <div class="field"><div data-i18n="f_allergies" style="font-size:12px;font-weight:700;color:var(--text-muted);text-transform:uppercase;letter-spacing:.06em;margin-bottom:7px">Allergies &amp; preferences</div>
+              <div class="tag-list" id="tagList">
+                <span class="tag">⚠ Nötter (nuts)</span><span class="tag">⚠ Skaldjur (shellfish)</span>
+                <span class="tag pref">Laktosfritt (lactose-free)</span><span class="tag pref">Vegetariskt 1 dag / vecka</span>
+              </div>
+              <div style="display:flex;gap:8px;margin-top:12px">
+                <input class="input" id="newTagValue" name="restriction" placeholder="e.g. Gluten" aria-label="New allergy or preference">
+                <select class="input" id="newTagKind" aria-label="Restriction kind" style="width:130px;flex:0 0 130px"><option value="allergy">allergy</option><option value="preference">preference</option></select>
+                <button class="btn btn-sm" id="btnAddTag">Add</button>
+              </div>
+            </div>
+            <div class="keychain-note"><span>🔐</span><span><b>Secrets live in the OS keychain</b> via the keyring crate. ICA session cookies and LLM keys are encrypted by the OS and unlocked by your login.</span></div>
+          </div>
+        </div>
+      </section>
+
+    </main>
+  </div>
+</div>
+
+<!-- ===== Start new run modal ===== -->
+<div class="overlay" id="runModal" role="dialog" aria-modal="true" aria-labelledby="runModalTitle">
+  <div class="modal">
+    <h2 id="runModalTitle" data-i18n="modal_start">Start new run</h2>
+    <p class="sub" data-i18n="modal_start_sub">The planner will split your goal into steps, check inventory and the recipe bank, then build a cart for your approval. It can ask you questions — the run pauses until you answer.</p>
+
+    <div class="field"><div data-i18n="modal_mode" style="font-size:12px;font-weight:700;color:var(--text-muted);text-transform:uppercase;letter-spacing:.06em;margin-bottom:7px">Run mode</div>
+      <div class="mode-cards" id="modeCards">
+        <button class="mode-card active" data-mode="liked"><input type="radio" name="runmode" checked tabindex="-1" aria-label="Liked recipes"><span><b>liked</b><span data-i18n="mode_liked">Plan from recipes you've favorited.</span></span></button>
+        <button class="mode-card" data-mode="inventory"><input type="radio" name="runmode" tabindex="-1" aria-label="Inventory first"><span><b>inventory</b><span data-i18n="mode_inventory">Use up what's already in stock first.</span></span></button>
+        <button class="mode-card" data-mode="new"><input type="radio" name="runmode" tabindex="-1" aria-label="New recipes"><span><b>new</b><span data-i18n="mode_new">Discover new recipes.</span></span></button>
+      </div>
+    </div>
+
+    <div style="display:grid;grid-template-columns:140px 1fr;gap:12px">
+      <div class="field"><label data-i18n="modal_portions" for="modalPortions">Portions</label>
+        <input class="input" id="modalPortions" type="number" min="1" max="30" value="7">
+        <p style="font-size:11.5px;color:var(--text-faint);margin-top:5px" id="modalPortionsHint">from Settings: 7 / week</p></div>
+      <div class="field"><label data-i18n="modal_goal" for="modalGoal">Goal</label>
+        <input class="input" id="modalGoal" value="Plan my week"></div>
+    </div>
+
+    <p style="font-size:12px;color:var(--text-muted);line-height:1.6" data-i18n="modal_guardrails">Guardrails: allergies are checked in code, the assistant has no checkout or payment tool, and every step is saved so you can see why.</p>
+    <div class="actions">
+      <button class="btn btn-ghost" data-close-modal data-i18n="cancel">Cancel</button>
+      <button class="btn btn-primary" id="btnStartRun">▶&nbsp; <span data-i18n="modal_start_btn">Start run</span></button>
+    </div>
+  </div>
+</div>
+
+<!-- ===== Recipe detail modal ===== -->
+<div class="overlay" id="recipeModal" role="dialog" aria-modal="true">
+  <div class="modal">
+    <h2 id="rmTitle">Recipe</h2>
+    <p class="sub" id="rmMeta"></p>
+    <p style="line-height:1.7;margin-bottom:12px"><b style="color:var(--text-strong)">Ingredients</b><br><span id="rmIngs"></span></p>
+    <p style="line-height:1.7"><b style="color:var(--text-strong)">Instructions</b><br><span id="rmInstr">Mockup placeholder — the real instructions come from your saved recipe or the assistant, stored as text.</span></p>
+    <div class="actions"><button class="btn btn-primary" data-close-modal data-i18n="close">Close</button></div>
+  </div>
+</div>
+
+<div id="toast" aria-live="polite"></div>
+
+<script>
+"use strict";
+const $  = (s, c=document) => c.querySelector(s);
+const $$ = (s, c=document) => [...c.querySelectorAll(s)];
+const fmt = n => n.toFixed(2).replace(".", ",") + " kr";
+
+/* ---------- Sample data (corrected, realistic; mock only) ---------- */
+const WEEK = [
+  { dow:"Mon", date:"22 Dec", title:"Kycklinggryta med curry", meta:"2 portions · chicken, coconut milk, rice", portions:2, servings:2 },
+  { dow:"Tue", date:"23 Dec", title:"Krämig svampsås med tagliatelle", meta:"2 portions · mushrooms, cream, tagliatelle", portions:2, servings:2 },
+  { dow:"Wed", date:"24 Dec", title:"Ugnsbakad lax med potatis", meta:"2 portions · salmon, potatoes, dill", portions:2, servings:2, today:true },
+  { dow:"Thu", date:"25 Dec", title:"Tacos med bönor, majs och lime", meta:"2 portions · beans, corn, lime", portions:2, servings:2 },
+  { dow:"Fri", date:"26 Dec", title:"Halloumi med vattenmelon & mynta", meta:"2 portions · halloumi, watermelon, mint", portions:2, servings:2 },
+  { dow:"Sat", date:"27 Dec", title:"Fläsk med rödbetor och ärter", meta:"2 portions · pork, beetroot, peas", portions:2, servings:2 },
+  { dow:"Sun", date:"28 Dec", title:"", meta:"", empty:true },
+];
+const CART = [
+  { name:"ICA Kycklingfilé", sub:"500 g · 129,00 kr/kg", unit:64.50, qty:2, status:"added" },
+  { name:"Kockens Matlagningsgrädde", sub:"1,5 l", unit:24.50, qty:1, status:"added" },
+  { name:"ICA Broccoli", sub:"350 g · out of stock at your store", unit:0, qty:0, status:"out_of_stock",
+    alt:{ name:"ICA Blomkål", sub:"450 g · alternative", unit:19.90, qty:1, status:"planned" } },
+  { name:"Gul lök", sub:"1 kg nätförpackning", unit:18.90, qty:1, status:"planned" },
+  { name:"Basmatiris", sub:"1 kg", unit:32.00, qty:1, status:"added" },
+];
+const INVENTORY = [
+  { name:"Basmatiris", qty:820, unit:"g", step:10, updated:"24 Dec, 08:12" },
+  { name:"Kokosmjölk", qty:400, unit:"ml", step:10, updated:"23 Dec, 19:40" },
+  { name:"Vitlök", qty:0, unit:"pcs", step:1, updated:"24 Dec, 08:12" },
+  { name:"Riven ost", qty:120, unit:"g", step:10, updated:"22 Dec, 17:05" },
+  { name:"Olivolja", qty:550, unit:"ml", step:10, updated:"21 Dec, 12:30" },
+  { name:"Ägg", qty:4, unit:"pcs", step:1, updated:"24 Dec, 08:12" },
+];
+const RECIPES = [
+  { title:"Kycklinggryta med curry", source:"user", servings:2, fav:true,
+    ings:"kycklingfilé · curry · kokosmjölk · basmatiris · gul lök · vitlök" },
+  { title:"Krämig svampsås med tagliatelle", source:"user", servings:2, fav:true,
+    ings:"champinjoner · matlagningsgrädde · tagliatelle · smör · parmesan" },
+  { title:"Ugnsbakad lax med potatis", source:"generated", servings:2, fav:false,
+    ings:"laxfilé · potatis · dill · citron · smör" },
+  { title:"Fläsk med rödbetor och ärter", source:"user", servings:2, fav:true,
+    ings:"fläsk · rödbetor · frysta ärter · gräddfil" },
+  { title:"Halloumi med vattenmelon & mynta", source:"generated", servings:2, fav:false,
+    ings:"halloumi · vattenmelon · mynta · rödlök" },
+  { title:"Tacos med bönor, majs och lime", source:"generated", servings:2, fav:false,
+    ings:"böna · majs · tacokrydda · lime · tacoskål" },
+];
+
+/* ---------- Toast ---------- */
+function toast(msg){
+  const el = document.createElement("div");
+  el.className = "toast-item"; el.textContent = msg;
+  $("#toast").appendChild(el);
+  setTimeout(()=>{ el.style.opacity="0"; el.style.transition="opacity .3s"; setTimeout(()=>el.remove(), 320); }, 3400);
+}
+
+/* ---------- Navigation ---------- */
+function show(view){
+  $$(".view").forEach(v => v.classList.toggle("active", v.id === "view-" + view));
+  $$(".nav-item").forEach(n => n.classList.toggle("active", n.dataset.view === view));
+  $(".main").scrollTop = 0;
+}
+document.addEventListener("click", e => {
+  const nav = e.target.closest("[data-view]");
+  if (nav) show(nav.dataset.view);
+});
+
+/* ---------- Window controls (mockup: Tauri commands in the real app) ---------- */
+$("#btnMax").addEventListener("click", () => {
+  $("#window").classList.toggle("maximized");
+  toast($("#window").classList.contains("maximized") ? "Maximized (mockup: window.toggleMaximize())" : "Restored (mockup: window.toggleMaximize())");
+});
+$("#btnMin").addEventListener("click", () => toast("Minimize (mockup: window.minimize())"));
+$("#btnClose").addEventListener("click", () => toast("Close (mockup: window.close()) — this browser tab stays open"));
+
+/* ---------- Start-run modal ---------- */
+const runModal = $("#runModal");
+function openRunModal(){ $("#modalPortions").value = $("#portionsInput").value; $("#modalPortionsHint").textContent = "from Settings: " + $("#portionsInput").value + " / week"; runModal.classList.add("open"); $("#modalGoal").focus(); }
+function closeModals(){ $$(".overlay").forEach(o => o.classList.remove("open")); }
+document.addEventListener("click", e => {
+  if (e.target.closest("[data-open-run-modal]")) openRunModal();
+  if (e.target.closest("[data-close-modal]") || e.target.classList.contains("overlay")) closeModals();
+});
+document.addEventListener("keydown", e => { if (e.key === "Escape") closeModals(); });
+$$("#modeCards .mode-card").forEach(card => card.addEventListener("click", () => {
+  $$("#modeCards .mode-card").forEach(c => { c.classList.remove("active"); c.querySelector("input").checked = false; });
+  card.classList.add("active"); card.querySelector("input").checked = true;
+}));
+$("#btnStartRun").addEventListener("click", () => {
+  const mode = $("#modeCards .mode-card.active").dataset.mode;
+  const goal = $("#modalGoal").value.trim() || "Plan my week";
+  const portions = $("#modalPortions").value || $("#portionsInput").value;
+  closeModals(); show("runs");
+  $("#runTitle").textContent = goal + " — " + mode;
+  $("#runMeta").innerHTML = 'mode <code style="font-family:var(--mono);color:var(--accent)">' + mode + "</code> · " + portions + " portions · started just now";
+  const pill = $("#runPill"); pill.className = "pill running"; pill.textContent = "running";
+  const ts = $("#titleStatus"); ts.className = "pill running"; ts.textContent = "Run · running";
+  toast("Run started (mode: " + mode + ", " + portions + " portions) — mockup only, no backend yet");
+});
+
+/* ---------- Run detail switcher + blocking ask_user ---------- */
+const RUN_META = {
+  needs_input:        { title:"Plan my week — liked recipes", pill:"needs",  pillText:"needs_input",        meta:'mode <code style="font-family:var(--mono);color:var(--accent)">liked</code> · 7 portions · started 12:02' },
+  awaiting_approval:  { title:"Use up what's in stock",       pill:"approval", pillText:"awaiting_approval", meta:'mode <code style="font-family:var(--mono);color:var(--accent)">inventory</code> · 7 portions · finished 09:41' },
+  ordered:            { title:"Weeknight ideas for two",      pill:"ordered",  pillText:"ordered",          meta:'mode <code style="font-family:var(--mono);color:var(--accent)">new</code> · 7 portions · ordered Thu 18 Dec' },
+};
+function selectRun(key){
+  $$("[data-run-detail]").forEach(d => d.hidden = d.dataset.runDetail !== key);
+  $$("#runSwitcher button").forEach(b => b.classList.toggle("active", b.dataset.run === key));
+  const m = RUN_META[key];
+  $("#runTitle").textContent = m.title;
+  const pill = $("#runPill"); pill.className = "pill " + m.pill; pill.textContent = m.pillText;
+  $("#runMeta").innerHTML = m.meta;
+}
+$$("#runSwitcher button").forEach(b => b.addEventListener("click", () => selectRun(b.dataset.run)));
+$("#btnCancelRun").addEventListener("click", () => toast("Run cancelled (mockup)"));
+
+$$(".chip").forEach(chip => chip.addEventListener("click", () => {
+  $("#askInput").value = chip.dataset.answer; $("#askInput").focus();
+}));
+function answerAndResume(){
+  const input = $("#askInput");
+  const answer = input.value.trim();
+  if (!answer) { input.setAttribute("aria-invalid","true"); input.focus(); toast("Type an answer first — the run stays blocked until you do."); return; }
+  input.removeAttribute("aria-invalid");
+  const ask = $("#askCard");
+  ask.classList.add("resolved");
+  ask.querySelector("h3").innerHTML = "✓&nbsp; Answered — run resumed";
+  $("#askQuestion").innerHTML = "Your answer: <b>“" + answer.replace(/</g, "&lt;") + "”</b>";
+  $$(".chips, .ask-row, .blocked-note", ask).forEach(el => el.remove());
+  $("#resumeSteps").innerHTML =
+    '<div class="step human"><span class="node"></span><div class="step-card">' +
+    '<div class="step-head"><span class="step-kind">human</span><span class="step-seq">#7</span></div>' +
+    '<div class="step-body">' + answer.replace(/</g, "&lt;") + "</div></div></div>" +
+    '<div class="step observation"><span class="node"></span><div class="step-card">' +
+    '<div class="step-head"><span class="step-kind">observation</span><span class="step-seq">#8</span></div>' +
+    '<div class="step-body">Run resumed. The planner continues with the next step — no cart changes were made while paused.</div></div></div>';
+  const pill = $("#runPill"); pill.className = "pill running"; pill.textContent = "running";
+  const ts = $("#titleStatus"); ts.className = "pill running"; ts.textContent = "Run · running";
+  $("#btnCancelRun").disabled = false;
+  toast("Answer saved — run resumed");
+}
+$("#btnAnswer").addEventListener("click", answerAndResume);
+$("#askInput").addEventListener("keydown", e => { if (e.key === "Enter") answerAndResume(); });
+
+/* ---------- Week ---------- */
+function renderWeek(){
+  $("#weekGrid").innerHTML = WEEK.map((d, i) => {
+    if (d.empty) return '<div class="card day-card"><div><div class="dow">' + d.dow + '</div><div class="date">' + d.date + '</div></div>' +
+      '<p class="empty-day">No meal planned.</p><div class="spacer"></div>' +
+      '<button class="btn btn-sm" data-open-run-modal>Plan this day</button></div>';
+    return '<div class="card day-card' + (d.today ? " today" : "") + '" data-week="' + i + '">' +
+      '<div><div class="dow">' + d.dow + (d.today ? " · today" : "") + '</div><div class="date">' + d.date + "</div></div>" +
+      '<h3>' + d.title + '</h3><p class="meta">' + d.meta + '</p><div class="spacer"></div>' +
+      '<span class="pill planned">planned</span>' +
+      '<button class="btn btn-sm btn-primary" data-mark-cooked>Mark cooked</button>' +
+      '<div class="cooked-editor"><div style="font-size:12px;color:var(--text-muted);text-align:center">Portions cooked</div>' +
+      '<div class="stepper"><button data-step="-1" aria-label="Fewer portions">−</button><b data-portions-val>' + d.portions + '</b><button data-step="1" aria-label="More portions">+</button></div>' +
+      '<button class="btn btn-sm full-width" data-confirm-cooked style="margin-top:0">Confirm cooked</button></div>' +
+      '<button class="btn btn-sm btn-ghost" data-undo-cooked hidden>Undo cooked</button></div>';
+  }).join("");
+}
+renderWeek();
+$("#weekGrid").addEventListener("click", e => {
+  const card = e.target.closest("[data-week]"); if (!card) return;
+  const day = WEEK[+card.dataset.week];
+  if (e.target.closest("[data-mark-cooked]")) {
+    $(".cooked-editor", card).classList.add("open"); e.target.closest("[data-mark-cooked]").hidden = true;
+  } else if (e.target.closest("[data-step]")) {
+    const val = $("[data-portions-val]", card);
+    val.textContent = Math.max(1, +val.textContent + (+e.target.closest("[data-step]").dataset.step));
+  } else if (e.target.closest("[data-confirm-cooked]")) {
+    const portions = +$("[data-portions-val]", card).textContent;
+    card.classList.add("cooked");
+    $(".pill", card).className = "pill cooked"; $(".pill", card).textContent = "cooked ✓";
+    $(".cooked-editor", card).classList.remove("open");
+    $("[data-mark-cooked]", card).hidden = true; $("[data-undo-cooked]", card).hidden = false;
+    toast(day.title + ": cooked (" + portions + " portions) — inventory deducted × portions ÷ servings (" + day.servings + ")");
+  } else if (e.target.closest("[data-undo-cooked]")) {
+    card.classList.remove("cooked");
+    $(".pill", card).className = "pill planned"; $(".pill", card).textContent = "planned";
+    $("[data-undo-cooked]", card).hidden = true; $("[data-mark-cooked]", card).hidden = false;
+  }
+});
+
+/* ---------- Cart ---------- */
+function cartTotals(){
+  let units = 0, oos = 0, total = 0;
+  $$("#cartBody tr").forEach(row => {
+    const line = JSON.parse(row.dataset.line);
+    if (line.status === "out_of_stock") oos++;
+    if (line.status !== "removed" && line.qty > 0) { units += line.qty; total += line.unit * line.qty; }
+  });
+  $("#sumLines").textContent = $$("#cartBody tr").filter(r => JSON.parse(r.dataset.line).status !== "removed").length;
+  $("#sumUnits").textContent = units; $("#sumOos").textContent = oos;
+  $("#sumTotal").textContent = fmt(total);
+}
+function renderCart(){
+  $("#cartBody").innerHTML = CART.map((line, i) =>
+    '<tr data-line=\'' + JSON.stringify(line).replace(/'/g, "&#39;") + '\'>' +
+    '<td class="name">' + line.name + '<span class="sub">' + line.sub + "</span></td>" +
+    '<td><span class="pill ' + line.status.replace("out_of_stock","oos") + '">' + line.status + "</span></td>" +
+    '<td class="qty"><span class="qty-controls"><button class="qty-btn" data-q="-1" aria-label="Decrease quantity">−</button><b>' + line.qty + '</b><button class="qty-btn" data-q="1" aria-label="Increase quantity">+</button></span></td>' +
+    '<td class="price" style="text-align:right">' + (line.unit ? fmt(line.unit * line.qty) : "—") + "</td>" +
+    '<td style="white-space:nowrap">' +
+      (line.status === "out_of_stock" && line.alt ? '<button class="btn btn-sm" data-alt>Use alternative</button> ' : "") +
+      '<button class="btn btn-sm btn-ghost" data-remove>Remove</button></td></tr>').join("");
+  cartTotals();
+}
+renderCart();
+$("#cartBody").addEventListener("click", e => {
+  const row = e.target.closest("tr"); if (!row) return;
+  const line = JSON.parse(row.dataset.line); const idx = CART.findIndex(l => l.name === line.name && l.sub === line.sub);
+  if (e.target.closest("[data-q]")) {
+    line.qty = Math.max(0, line.qty + (+e.target.closest("[data-q]").dataset.q));
+    if (line.status === "out_of_stock" && line.qty > 0) line.status = "planned";
+    CART[idx] = line;
+  } else if (e.target.closest("[data-alt]") && line.alt) {
+    CART[idx] = { name: line.alt.name, sub: line.alt.sub, unit: line.alt.unit, qty: line.alt.qty, status: line.alt.status };
+    toast("Alternative chosen: " + CART[idx].name);
+  } else if (e.target.closest("[data-remove]")) {
+    line.status = "removed"; CART[idx] = line;
+  } else return;
+  renderCart();
+});
+$("#btnApprove").addEventListener("click", () => {
+  const oos = CART.filter(l => l.status === "out_of_stock").length;
+  if (oos) { toast("1 line is still out of stock — use an alternative or remove it first."); return; }
+  $("#approvalActions").hidden = true; $("#approvedBanner").hidden = false;
+  const pill = $("#cartPill"); pill.className = "pill ordered"; pill.textContent = "approved";
+  $("#cartStateLabel").textContent = "approved — sent to ICA, awaiting checkout";
+  toast("Cart approved and sent to ICA (mockup). Checkout happens on ICA's website.");
+});
+$("#btnAskChanges").addEventListener("click", () => {
+  selectRun("needs_input"); show("runs");
+  toast("Run sent back to running — the assistant will revise the cart");
+});
+$("#btnConfirmOrdered").addEventListener("click", () => {
+  $("#approvedBanner").hidden = true; $("#orderedBanner").hidden = false;
+  const pill = $("#cartPill"); pill.className = "pill ordered"; pill.textContent = "ordered";
+  $("#cartStateLabel").textContent = "ordered — inventory updated";
+  toast("Order confirmed — cart lines added to inventory");
+});
+
+/* ---------- Inventory ---------- */
+function renderInventory(){
+  $("#invGrid").innerHTML = INVENTORY.map((item, i) =>
+    '<div class="card inv-item"><span class="name">' + item.name + '</span>' +
+    '<span class="qty">' + item.qty + ' ' + item.unit + '</span>' +
+    '<span class="updated">Updated ' + item.updated + '</span>' +
+    '<span class="inv-actions"><button class="btn btn-sm btn-ghost" data-inv="-1">− ' + item.step + '</button>' +
+    '<button class="btn btn-sm btn-ghost" data-inv="1">+ ' + item.step + '</button></span></div>').join("");
+}
+renderInventory();
+$("#invGrid").addEventListener("click", e => {
+  const btn = e.target.closest("[data-inv]"); if (!btn) return;
+  const card = btn.closest(".inv-item"); const idx = $$(".inv-item").indexOf(card);
+  INVENTORY[idx].qty = Math.max(0, INVENTORY[idx].qty + (+btn.dataset.inv) * INVENTORY[idx].step);
+  INVENTORY[idx].updated = "just now"; renderInventory();
+});
+$("#btnToggleAddInv").addEventListener("click", () => {
+  const f = $("#addInvForm"); const open = f.style.display === "block";
+  f.hidden = open; f.style.display = open ? "none" : "block";
+});
+$("#btnAddInv").addEventListener("click", () => {
+  const name = $("#newInvName").value.trim(); if (!name) { $("#newInvName").focus(); return; }
+  INVENTORY.unshift({ name, qty: Math.max(0, +$("#newInvQty").value || 0), unit: $("#newInvUnit").value, step: $("#newInvUnit").value === "pcs" ? 1 : 10, updated: "just now" });
+  $("#newInvName").value = ""; $("#addInvForm").hidden = true; $("#addInvForm").style.display = "none";
+  renderInventory(); toast(name + " added to inventory");
+});
+
+/* ---------- Recipes ---------- */
+function renderRecipes(){
+  $("#recipeGrid").innerHTML = RECIPES.map((r, i) =>
+    '<div class="card hoverable recipe-card" data-recipe="' + i + '">' +
+    '<div class="top"><h3>' + r.title + '</h3><button class="fav' + (r.fav ? " on" : "") + '" data-fav aria-label="Toggle favorite">' + (r.fav ? "★" : "☆") + "</button></div>" +
+    '<span class="src' + (r.source === "generated" ? " generated" : "") + '">' + r.source + "</span>" +
+    '<p class="meta" style="font-size:12.5px;color:var(--text-faint);margin-top:8px">Servings: ' + r.servings + "</p>" +
+    '<p class="ings">' + r.ings + "</p>" +
+    '<div class="foot"><button class="btn btn-sm btn-ghost" data-edit>Edit</button>' +
+    '<button class="btn btn-sm" data-open>Details</button></div></div>').join("");
+}
+renderRecipes();
+$("#recipeGrid").addEventListener("click", e => {
+  const card = e.target.closest("[data-recipe]"); if (!card) return;
+  const r = RECIPES[+card.dataset.recipe];
+  if (e.target.closest("[data-fav]")) { r.fav = !r.fav; renderRecipes(); return; }
+  if (e.target.closest("[data-edit]")) { toast("Edit recipe (mockup) — quantities keep the unit as written"); return; }
+  $("#rmTitle").textContent = r.title;
+  $("#rmMeta").textContent = "Source: " + r.source + " · Servings: " + r.servings + " · Allergy-checked";
+  $("#rmIngs").textContent = r.ings;
+  $("#recipeModal").classList.add("open");
+});
+
+/* ---------- Settings ---------- */
+$("#portionsInput").addEventListener("change", () => {
+  const v = Math.max(1, +$("#portionsInput").value || 7);
+  $("#portionsInput").value = v;
+  toast("Portions per week set to " + v + " — new runs will pre-fill with this");
+});
+$("#storeSelect").addEventListener("change", () => { $("#footerStore").textContent = $("#storeSelect").value; });
+function setSignedIn(signed){
+  $("#sessionSignedIn").hidden = !signed; $("#sessionSignedOut").hidden = signed;
+}
+$("#btnResignIn").addEventListener("click", () => { setSignedIn(false); toast("Re-sign in — choose BankID or personal number + password"); });
+$("#btnSignOut").addEventListener("click", () => { setSignedIn(false); toast("Signed out — session cookies removed from the keychain (mockup)"); });
+$("#btnBankidMock").addEventListener("click", () => { setSignedIn(true); toast("BankID approved (mockup) — session stored in OS keychain"); });
+$("#btnPasswordMock").addEventListener("click", () => { setSignedIn(true); toast("Signed in (mockup) — password was never stored"); });
+
+const MODELS = {
+  anthropic: ["claude-sonnet-4-5", "claude-haiku-4-5"],
+  openai:    ["gpt-5", "gpt-5-mini", "custom (OpenAI-compatible)"],
+};
+$("#llmProvider").addEventListener("change", () => {
+  $("#llmModel").innerHTML = MODELS[$("#llmProvider").value].map(m => "<option>" + m + "</option>").join("");
+});
+$("#btnSaveKey").addEventListener("click", () => {
+  if (!$("#apiKeyInput").value.trim()) { $("#apiKeyInput").focus(); toast("Enter an API key first (mockup — nothing is sent anywhere)"); return; }
+  $("#apiKeyInput").value = ""; $("#keySaved").hidden = false;
+  toast("API key stored in OS keychain (mockup)");
+});
+$("#btnAddTag").addEventListener("click", () => {
+  const v = $("#newTagValue").value.trim(); if (!v) { $("#newTagValue").focus(); return; }
+  const tag = document.createElement("span");
+  tag.className = "tag" + ($("#newTagKind").value === "preference" ? " pref" : "");
+  tag.textContent = ($("#newTagKind").value === "allergy" ? "⚠ " : "") + v;
+  $("#tagList").appendChild(tag); $("#newTagValue").value = "";
+  toast("Restriction added — recipes are validated against it in code");
+});
+
+/* ---------- ENG / SWE ---------- */
+const I18N = {
+  en: { nav_dashboard:"Dashboard", nav_week:"Week", nav_runs:"Planning runs", nav_cart:"Cart", nav_inventory:"Inventory", nav_recipes:"Recipes", nav_settings:"Settings",
+    greeting:"Good morning", dash_sub:"Thursday · 1 run needs your input · 7 portions planned this week", start_run:"Start new run",
+    stat_meals:"Planned meals", stat_meals_delta:"this week", stat_runs:"Active run", stat_runs_delta:"paused on ask_user", stat_cart:"Cart total", stat_cart_delta:"5 lines · awaiting approval", stat_recipes:"Recipes",
+    today_meal:"Today's meal", open_week:"Open week →", view_recipe:"View recipe", needs_attention:"Needs attention", answer_run:"Answer the run →",
+    recent_runs:"Recent runs", review_cart:"Review cart →", back_dash:"Back to dashboard", cancel_run:"Cancel run",
+    week_title:"This week's plan", week_sub:"Planned meals from the latest run · mark a meal cooked to deduct ingredients from inventory",
+    week_note:"Marking cooked deducts recipe quantity × portions ÷ servings from inventory, converted to base units (g / ml / pcs). Quantities never go below zero.",
+    ask_title:"The assistant needs your input", ask_placeholder:"Type your answer…", answer_resume:"Answer & resume",
+    blocked_note:"The run is saved as needs_input and cannot continue — including the cart — until you answer. Cancel is disabled while paused.",
+    cart_title:"Cart review", col_product:"Product", col_status:"Status", sum_lines:"Lines", sum_units:"Units", sum_oos:"Out of stock", sum_total:"Total",
+    approve:"Approve & send to ICA", ask_changes:"Ask for changes",
+    cart_hint:"Checkout and payment always happen on ICA's own website. This app never pays for you. Quantities are relative (+1 / −1) when sent to ICA.",
+    inv_title:"Inventory", inv_sub:"Updated when orders are confirmed and meals are cooked · editable anytime · quantities in base units", add_item:"+ Add item",
+    recipes_title:"Recipe bank", recipes_sub:"14 recipes · 6 favorites · validated against your allergies · mark cooked from the Week view", search:"⌕ Search", add_recipe:"+ Add recipe",
+    settings_title:"Settings", settings_sub:"Profile, store, ICA sign-in and assistant configuration",
+    f_profile:"Profile name", f_portions:"Portions per week", f_portions_hint:"Pre-fills the Start new run modal.", f_store:"ICA store", f_ica_session:"ICA session",
+    sign_in:"Sign in", f_llm:"LLM provider", f_model:"Model", f_apikey:"API key", f_allergies:"Allergies & preferences",
+    modal_start:"Start new run", modal_start_sub:"The planner will split your goal into steps, check inventory and the recipe bank, then build a cart for your approval. It can ask you questions — the run pauses until you answer.",
+    modal_mode:"Run mode", mode_liked:"Plan from recipes you've favorited.", mode_inventory:"Use up what's already in stock first.", mode_new:"Discover new recipes.",
+    modal_portions:"Portions", modal_goal:"Goal", modal_guardrails:"Guardrails: allergies are checked in code, the assistant has no checkout or payment tool, and every step is saved so you can see why.",
+    modal_start_btn:"Start run", cancel:"Cancel", close:"Close" },
+  sv: { nav_dashboard:"Översikt", nav_week:"Vecka", nav_runs:"Planeringskörningar", nav_cart:"Varukorg", nav_inventory:"Förråd", nav_recipes:"Recept", nav_settings:"Inställningar",
+    greeting:"God morgon", dash_sub:"Torsdag · 1 körning behöver ditt svar · 7 portioner planerade den här veckan", start_run:"Starta ny körning",
+    stat_meals:"Planerade måltider", stat_meals_delta:"den här veckan", stat_runs:"Aktiv körning", stat_runs_delta:"pausad på ask_user", stat_cart:"Varukorgssumma", stat_cart_delta:"5 rader · väntar på godkännande", stat_recipes:"Recept",
+    today_meal:"Dagens måltid", open_week:"Öppna veckan →", view_recipe:"Visa recept", needs_attention:"Behöver uppmärksamhet", answer_run:"Svara på körningen →",
+    recent_runs:"Senaste körningar", review_cart:"Granska varukorg →", back_dash:"Tillbaka till översikten", cancel_run:"Avbryt körning",
+    week_title:"Veckans plan", week_sub:"Planerade måltider från senaste körningen · markera en måltid som tillagad för att ta bort ingredienser från förrådet",
+    week_note:"Att markera som tillagad tar bort receptmängd × portioner ÷ serveringar från förrådet, omvandlat till basenheter (g / ml / pcs). Mängder går aldrig under noll.",
+    ask_title:"Assistenten behöver ditt svar", ask_placeholder:"Skriv ditt svar…", answer_resume:"Svara & återuppta",
+    blocked_note:"Körningen sparas som needs_input och kan inte fortsätta — inklusive varukorgen — förrän du svarar. Avbryt är inaktiverat medan den är pausad.",
+    cart_title:"Granska varukorg", col_product:"Produkt", col_status:"Status", sum_lines:"Rader", sum_units:"Antal", sum_oos:"Slut i lager", sum_total:"Summa",
+    approve:"Godkänn & skicka till ICA", ask_changes:"Be om ändringar",
+    cart_hint:"Betalning och kassan sker alltid på ICAs egen webbplats. Den här appen betalar aldrig för dig. Mängder skickas som relativa (+1 / −1) till ICA.",
+    inv_title:"Förråd", inv_sub:"Uppdateras när beställningar bekräftas och måltider lagas · redigerbart när som helst · mängder i basenheter", add_item:"+ Lägg till vara",
+    recipes_title:"Receptbank", recipes_sub:"14 recept · 6 favoriter · validerade mot dina allergier · markera som tillagad från Vecka", search:"⌕ Sök", add_recipe:"+ Lägg till recept",
+    settings_title:"Inställningar", settings_sub:"Profil, butik, ICA-inloggning och assistentinställningar",
+    f_profile:"Profilsnamn", f_portions:"Portioner per vecka", f_portions_hint:"Förifylls i formuläret för ny körning.", f_store:"ICA-butik", f_ica_session:"ICA-session",
+    sign_in:"Logga in", f_llm:"LLM-leverantör", f_model:"Modell", f_apikey:"API-nyckel", f_allergies:"Allergier & preferenser",
+    modal_start:"Starta ny körning", modal_start_sub:"Planeraren delar upp ditt mål i steg, kontrollerar förråd och receptbank och bygger sedan en varukorg för ditt godkännande. Den kan ställa frågor — körningen pausas tills du svarar.",
+    modal_mode:"Körningsläge", mode_liked:"Planera från recept du har favoritmarkerat.", mode_inventory:"Använd det du redan har hemma först.", mode_new:"Upptäck nya recept.",
+    modal_portions:"Portioner", modal_goal:"Mål", modal_guardrails:"Skyddsåtgärder: allergier kontrolleras i kod, assistenten har inget kassa- eller betalningsverktyg, och varje steg sparas så du kan se varför.",
+    modal_start_btn:"Starta körning", cancel:"Avbryt", close:"Stäng" },
+};
+function setLang(lang){
+  document.documentElement.lang = lang === "sv" ? "sv" : "en";
+  $$("[data-i18n]").forEach(el => { const v = I18N[lang][el.dataset.i18n]; if (v) el.textContent = v; });
+  $$("[data-i18n-ph]").forEach(el => { const v = I18N[lang][el.dataset.i18nPh]; if (v) el.placeholder = v; });
+  $("#langEn").classList.toggle("active", lang === "en");
+  $("#langSv").classList.toggle("active", lang === "sv");
+}
+$("#langEn").addEventListener("click", () => setLang("en"));
+$("#langSv").addEventListener("click", () => setLang("sv"));
+</script>
+</body>
+</html>
